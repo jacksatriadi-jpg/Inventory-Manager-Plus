@@ -189,28 +189,23 @@ export function RiwayatTab() {
     !gudangView || isMaster || d.pengawasId === user?.id;
 
   // Buka dialog isian form: ambil detail (form_data per unit) + definisi form (label).
+  // CATATAN: returApi sudah me-prefix "/api/retur", jadi path TIDAK boleh mulai dgn "/retur".
   const onViewForm = async (d: ReturDokumen) => {
-    console.log("[onViewForm] start id=", d.id, "materialId=", d.materialId);
     setViewDoc(d);
     setViewData(null);
     setViewLoading(true);
     try {
-      const detail = await returApi<ReturDetail>(`/retur/${d.id}`);
-      console.log("[onViewForm] detail ok units=", detail?.units?.length, "fd0=", JSON.stringify(detail?.units?.[0]?.formData));
+      const detail = await returApi<ReturDetail>(`/${d.id}`);
       let def: FormDefinition | null = null;
       try {
-        const fd = await returApi<{ formKey: string | null; definition: FormDefinition | null; samplingEnabled: boolean }>(`/retur/form-def/${d.materialId}`);
+        const fd = await returApi<{ formKey: string | null; definition: FormDefinition | null; samplingEnabled: boolean }>(`/form-def/${d.materialId}`);
         def = fd.definition ?? null;
-        console.log("[onViewForm] def ok formKey=", fd?.formKey);
-      } catch (e) { def = null; console.log("[onViewForm] def fetch err", String(e)); }
-      console.log("[onViewForm] -> setViewData({detail,def})");
+      } catch { def = null; }
       setViewData({ detail, def });
     } catch (err) {
-      console.log("[onViewForm] CATCH", String(err));
       toast({ title: "Gagal memuat isian form", description: (err as Error).message, variant: "destructive" });
       setViewDoc(null);
     } finally {
-      console.log("[onViewForm] finally setViewLoading(false)");
       setViewLoading(false);
     }
   };
