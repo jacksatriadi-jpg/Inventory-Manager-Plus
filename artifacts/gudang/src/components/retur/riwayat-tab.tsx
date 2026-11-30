@@ -817,6 +817,10 @@ export function RiwayatTab() {
           <DialogTitle className="text-sm">Isian Form — Dokumen #{viewDoc?.id}</DialogTitle>
           <DialogDescription>{viewDoc?.materialName}</DialogDescription>
         </DialogHeader>
+        <div className="flex items-center justify-between rounded-md bg-muted/50 px-3 py-2 text-sm">
+          <span className="text-muted-foreground">Nomor Pengembalian</span>
+          <span className="font-mono font-semibold">RET/{viewDoc?.id}</span>
+        </div>
         {viewLoading ? (
           <div className="flex items-center justify-center py-10"><Loader2 className="h-5 w-5 animate-spin" /></div>
         ) : viewData?.detail ? (
