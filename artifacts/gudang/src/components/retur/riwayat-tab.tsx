@@ -190,21 +190,27 @@ export function RiwayatTab() {
 
   // Buka dialog isian form: ambil detail (form_data per unit) + definisi form (label).
   const onViewForm = async (d: ReturDokumen) => {
+    console.log("[onViewForm] start id=", d.id, "materialId=", d.materialId);
     setViewDoc(d);
     setViewData(null);
     setViewLoading(true);
     try {
       const detail = await returApi<ReturDetail>(`/retur/${d.id}`);
+      console.log("[onViewForm] detail ok units=", detail?.units?.length, "fd0=", JSON.stringify(detail?.units?.[0]?.formData));
       let def: FormDefinition | null = null;
       try {
         const fd = await returApi<{ formKey: string | null; definition: FormDefinition | null; samplingEnabled: boolean }>(`/retur/form-def/${d.materialId}`);
         def = fd.definition ?? null;
-      } catch { def = null; }
+        console.log("[onViewForm] def ok formKey=", fd?.formKey);
+      } catch (e) { def = null; console.log("[onViewForm] def fetch err", String(e)); }
+      console.log("[onViewForm] -> setViewData({detail,def})");
       setViewData({ detail, def });
     } catch (err) {
+      console.log("[onViewForm] CATCH", String(err));
       toast({ title: "Gagal memuat isian form", description: (err as Error).message, variant: "destructive" });
       setViewDoc(null);
     } finally {
+      console.log("[onViewForm] finally setViewLoading(false)");
       setViewLoading(false);
     }
   };
