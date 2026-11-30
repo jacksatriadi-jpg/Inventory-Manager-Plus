@@ -525,6 +525,7 @@ export function VerifikasiTab({ initialDok }: { initialDok?: number | null }) {
             <TableHeader>
               <TableRow>
                 <TableHead>#</TableHead>
+                <TableHead>No. Pengembalian</TableHead>
                 <TableHead>Material</TableHead>
                 <TableHead>Pengawas</TableHead>
                 <TableHead>Unit</TableHead>
@@ -536,6 +537,7 @@ export function VerifikasiTab({ initialDok }: { initialDok?: number | null }) {
               {docs.map((d) => (
                 <TableRow key={d.id}>
                   <TableCell className="font-mono">{d.id}</TableCell>
+                  <TableCell className="font-mono text-xs" title={d.catatan || undefined}>{d.catatan || "-"}</TableCell>
                   <TableCell title={(d.materials ?? []).map((m) => m.name).join(", ")}>{(d.materials?.length ?? 0) > 1 ? `${d.materials![0].name} +${d.materials!.length - 1}` : d.materialName}</TableCell>
                   <TableCell>{d.pengawasName ?? "-"}</TableCell>
                   <TableCell>{d.unitCount}</TableCell>
