@@ -1047,7 +1047,7 @@ router.post("/retur", async (req, res): Promise<void> => {
   type LampiranInput = { name: string; dataUrl: string };
   const lampiranInputs: LampiranInput[] = [];
   if (anySampling && Array.isArray(lampiranRaw)) {
-    if (lampiranRaw.length > 10) { res.status(400).json({ error: "Maksimal 10 dokumen lampiran" }); return; }
+    if (lampiranRaw.length > 20) { res.status(400).json({ error: "Maksimal 20 dokumen lampiran" }); return; }
     for (const lfRaw of lampiranRaw) {
       const lf = lfRaw as Record<string, unknown>;
       const dataUrl = typeof lf.dataUrl === "string" ? lf.dataUrl : "";

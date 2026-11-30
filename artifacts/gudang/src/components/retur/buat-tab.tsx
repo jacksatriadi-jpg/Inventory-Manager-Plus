@@ -294,7 +294,7 @@ export function BuatTab() {
     if (!files) return;
     const g = groups[gi];
     // Counter sinkron: state lampiran belum ter-update di dalam loop (FileReader async),
-    // jadi batas 10 harus dijaga lewat counter lokal, bukan closure state.
+    // jadi batas 20 harus dijaga lewat counter lokal, bukan closure state.
     let count = g.lampiranFiles.length;
     for (const f of Array.from(files)) {
       const okType = f.type === "application/pdf" || f.type.startsWith("image/")
@@ -303,7 +303,7 @@ export function BuatTab() {
         || /\.(xlsx|xls)$/i.test(f.name);
       if (!okType) { toast({ title: `Lampiran "${f.name}": hanya gambar, PDF, atau Excel`, variant: "destructive" }); continue; }
       if (f.size > 8 * 1024 * 1024) { toast({ title: `Lampiran "${f.name}": maksimal 8 MB`, variant: "destructive" }); continue; }
-      if (count >= 10) { toast({ title: "Maksimal 10 dokumen lampiran", variant: "destructive" }); return; }
+      if (count >= 20) { toast({ title: "Maksimal 20 dokumen lampiran", variant: "destructive" }); return; }
       count++;
       const reader = new FileReader();
       reader.onload = () => setGroups((prev) => prev.map((gg, i) => i !== gi ? gg : { ...gg, lampiranFiles: [...gg.lampiranFiles, { name: f.name, dataUrl: String(reader.result) }] }));
