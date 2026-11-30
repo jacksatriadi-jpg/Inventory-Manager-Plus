@@ -1052,8 +1052,8 @@ router.post("/retur", async (req, res): Promise<void> => {
       const lf = lfRaw as Record<string, unknown>;
       const dataUrl = typeof lf.dataUrl === "string" ? lf.dataUrl : "";
       const name = typeof lf.name === "string" && lf.name.trim() ? lf.name.trim().slice(0, 120) : "lampiran";
-      if (!/^data:(image\/[a-z0-9.+-]+|application\/pdf);base64,/i.test(dataUrl)) {
-        res.status(400).json({ error: `Lampiran "${name}": hanya gambar atau PDF` }); return;
+      if (!/^data:(image\/[a-z0-9.+-]+|application\/pdf|application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet|application\/vnd\.ms-excel);base64,/i.test(dataUrl) && !/\.(xlsx|xls)$/i.test(name)) {
+        res.status(400).json({ error: `Lampiran "${name}": hanya gambar, PDF, atau Excel` }); return;
       }
       if (dataUrl.length > 11_000_000) { res.status(400).json({ error: `Lampiran "${name}": maksimal ±8 MB` }); return; }
       lampiranInputs.push({ name, dataUrl });
@@ -1080,7 +1080,11 @@ router.post("/retur", async (req, res): Promise<void> => {
     docFolderId = await ensureChildFolder(docFolderName, root);
     tug10File = await uploadReturDataUrl(tug10Photo, `TUG10.${extFromDataUrl(tug10Photo)}`, docFolderId);
     lampiranFiles = await Promise.all(lampiranInputs.map(async (lf, li) => {
-      const ext = lf.dataUrl.startsWith("data:application/pdf") ? "pdf" : extFromDataUrl(lf.dataUrl);
+      const ext = lf.dataUrl.startsWith("data:application/pdf") ? "pdf"
+        : lf.dataUrl.startsWith("data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") ? "xlsx"
+        : lf.dataUrl.startsWith("data:application/vnd.ms-excel") ? "xls"
+        : /\.(xlsx|xls)$/i.test(lf.name) ? (lf.name.toLowerCase().endsWith(".xls") ? "xls" : "xlsx")
+        : extFromDataUrl(lf.dataUrl);
       const up = await uploadReturDataUrl(lf.dataUrl, `Lampiran-${li + 1}-${sanitizeFolderName(lf.name)}.${ext}`, docFolderId);
       return { name: lf.name, fileId: up.fileId, webViewLink: up.webViewLink };
     }));

@@ -297,8 +297,11 @@ export function BuatTab() {
     // jadi batas 10 harus dijaga lewat counter lokal, bukan closure state.
     let count = g.lampiranFiles.length;
     for (const f of Array.from(files)) {
-      const okType = f.type === "application/pdf" || f.type.startsWith("image/");
-      if (!okType) { toast({ title: `Lampiran "${f.name}": hanya gambar atau PDF`, variant: "destructive" }); continue; }
+      const okType = f.type === "application/pdf" || f.type.startsWith("image/")
+        || f.type === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        || f.type === "application/vnd.ms-excel"
+        || /\.(xlsx|xls)$/i.test(f.name);
+      if (!okType) { toast({ title: `Lampiran "${f.name}": hanya gambar, PDF, atau Excel`, variant: "destructive" }); continue; }
       if (f.size > 8 * 1024 * 1024) { toast({ title: `Lampiran "${f.name}": maksimal 8 MB`, variant: "destructive" }); continue; }
       if (count >= 10) { toast({ title: "Maksimal 10 dokumen lampiran", variant: "destructive" }); return; }
       count++;
@@ -531,11 +534,11 @@ export function BuatTab() {
                         <ImagePlus className="h-4 w-4 mr-2" /> Unggah Foto (multi)
                       </Button>
                       <Button variant="outline" size="sm" onClick={() => lampiranPdfRefs.current[gi]?.click()}>
-                        <Paperclip className="h-4 w-4 mr-2" /> Unggah Dokumen (PDF)
+                        <Paperclip className="h-4 w-4 mr-2" /> Unggah Dokumen (PDF/Excel)
                       </Button>
                     </div>
                     <input ref={(el) => { lampiranFotoRefs.current[gi] = el; }} type="file" accept="image/*" multiple className="hidden" onChange={(e) => { pickLampiran(gi, e.target.files); e.target.value = ""; }} />
-                    <input ref={(el) => { lampiranPdfRefs.current[gi] = el; }} type="file" accept="application/pdf" multiple className="hidden" onChange={(e) => { pickLampiran(gi, e.target.files); e.target.value = ""; }} />
+                    <input ref={(el) => { lampiranPdfRefs.current[gi] = el; }} type="file" accept="application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" multiple className="hidden" onChange={(e) => { pickLampiran(gi, e.target.files); e.target.value = ""; }} />
                     {g.lampiranFiles.length > 0 && (
                       <div className="space-y-1 max-w-md">
                         {g.lampiranFiles.map((f, fi) => (
