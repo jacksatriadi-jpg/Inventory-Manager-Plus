@@ -623,6 +623,7 @@ export function RiwayatTab() {
                   <Checkbox checked={selected.size === docs.length && docs.length > 0} onCheckedChange={toggleAll} aria-label="Pilih semua" />
                 </TableHead>
                 <TableHead>#</TableHead>
+                <TableHead>No. Pengembalian</TableHead>
                 <TableHead>Material</TableHead>
                 <TableHead>Pengawas</TableHead>
                 <TableHead>Gudang</TableHead>
@@ -640,6 +641,7 @@ export function RiwayatTab() {
                     <Checkbox checked={selected.has(d.id)} onCheckedChange={() => toggle(d.id)} aria-label={`Pilih dokumen ${d.id}`} />
                   </TableCell>
                   <TableCell className="font-mono">{d.id}</TableCell>
+                  <TableCell className="font-mono text-xs">RET/{d.id}</TableCell>
                   <TableCell title={(d.materials ?? []).map((m) => m.name).join(", ")}>{(d.materials?.length ?? 0) > 1 ? `${d.materials![0].name} +${d.materials!.length - 1}` : d.materialName}</TableCell>
                   <TableCell>{d.pengawasName ?? "-"}</TableCell>
                   <TableCell>{d.gudangName ?? "-"}</TableCell>
