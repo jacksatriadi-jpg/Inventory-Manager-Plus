@@ -89,7 +89,8 @@ export function BuatTab() {
   const itemGalleryRef = useRef<HTMLInputElement>(null); // ambil foto dari galeri device (tanpa capture)
   const tug10GalleryRef = useRef<HTMLInputElement>(null);
   const photoTarget = useRef<{ group: number; unit: number; item: number } | null>(null);
-  const lampiranRefs = useRef<Record<number, HTMLInputElement | null>>({});
+  const lampiranFotoRefs = useRef<Record<number, HTMLInputElement | null>>({});
+  const lampiranPdfRefs = useRef<Record<number, HTMLInputElement | null>>({});
   // Token per grup: respons template lama (grup ganti material cepat) tidak menimpa state baru.
   const loadToken = useRef<Record<number, number>>({});
 
@@ -525,10 +526,16 @@ export function BuatTab() {
                     <p className="text-xs text-muted-foreground max-w-md">Cukup periksa <b>satu unit contoh</b> di bawah — unit contoh ini mewakili seluruh unit lainnya sejumlah di atas.</p>
                   </div>
                   <div className="space-y-2">
-                    <Button variant="outline" size="sm" onClick={() => lampiranRefs.current[gi]?.click()}>
-                      <Paperclip className="h-4 w-4 mr-2" /> Unggah Dokumen Lampiran
-                    </Button>
-                    <input ref={(el) => { lampiranRefs.current[gi] = el; }} type="file" accept="image/*,application/pdf" multiple className="hidden" onChange={(e) => { pickLampiran(gi, e.target.files); e.target.value = ""; }} />
+                    <div className="flex flex-wrap gap-2">
+                      <Button variant="outline" size="sm" onClick={() => lampiranFotoRefs.current[gi]?.click()}>
+                        <ImagePlus className="h-4 w-4 mr-2" /> Unggah Foto (multi)
+                      </Button>
+                      <Button variant="outline" size="sm" onClick={() => lampiranPdfRefs.current[gi]?.click()}>
+                        <Paperclip className="h-4 w-4 mr-2" /> Unggah Dokumen (PDF)
+                      </Button>
+                    </div>
+                    <input ref={(el) => { lampiranFotoRefs.current[gi] = el; }} type="file" accept="image/*" multiple className="hidden" onChange={(e) => { pickLampiran(gi, e.target.files); e.target.value = ""; }} />
+                    <input ref={(el) => { lampiranPdfRefs.current[gi] = el; }} type="file" accept="application/pdf" multiple className="hidden" onChange={(e) => { pickLampiran(gi, e.target.files); e.target.value = ""; }} />
                     {g.lampiranFiles.length > 0 && (
                       <div className="space-y-1 max-w-md">
                         {g.lampiranFiles.map((f, fi) => (
