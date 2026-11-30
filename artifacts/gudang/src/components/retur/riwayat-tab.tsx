@@ -30,7 +30,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import { useAuth } from "@/lib/auth";
-import { Ban, Camera, CheckCircle2, ClipboardList, Download, FileSpreadsheet, FileText, Loader2, Paperclip, Pencil, Printer, Search, Trash2 } from "lucide-react";
+import { Ban, Camera, CheckCircle2, ClipboardList, Download, Eye, FileSpreadsheet, FileText, Loader2, Paperclip, Pencil, Printer, Search, Trash2 } from "lucide-react";
 import { DriveImg } from "./drive-img";
 import { buildFormWorkbook, buildMultiFormWorkbook, formFilename, type FormWorkbookEntry } from "./form-xlsx";
 import type { FormDefinition } from "./shared";
@@ -52,6 +52,14 @@ const bytesToBase64 = (bytes: ArrayBuffer): string => {
   let bin = "";
   for (let i = 0; i < view.length; i += 8192) bin += String.fromCharCode(...view.subarray(i, i + 8192));
   return btoa(bin);
+};
+
+// Petakan key form_data ke label manusia (dari definisi form); fallback = key mentah.
+const formFieldLabel = (def: FormDefinition | null, key: string): string => {
+  if (!def) return key;
+  const all = [...(def.fields.left ?? []), ...(def.fields.right ?? [])];
+  const f = all.find((x) => x.key === key);
+  return f?.label ?? key;
 };
 
 export function RiwayatTab() {
@@ -79,6 +87,10 @@ export function RiwayatTab() {
   const tug10ReuploadTarget = useRef<number | null>(null);
   const tug10ReuploadInputRef = useRef<HTMLInputElement | null>(null);
   const [tug10Busy, setTug10Busy] = useState<number | null>(null);
+  // Lihat angka/isian yang diinput di form (form_data per unit) — dialog on-demand.
+  const [viewDoc, setViewDoc] = useState<ReturDokumen | null>(null);
+  const [viewData, setViewData] = useState<{ detail: ReturDetail | null; def: FormDefinition | null } | null>(null);
+  const [viewLoading, setViewLoading] = useState(false);
   const [toInspeksi, setToInspeksi] = useState<ReturDokumen | null>(null);
   const [inspeksiValues, setInspeksiValues] = useState<Record<number, string>>({});
   const [savingInspeksi, setSavingInspeksi] = useState(false);
@@ -175,6 +187,27 @@ export function RiwayatTab() {
   // Pembuat dokumen (view pengawas = semua miliknya) ATAU master boleh unggah ulang TUG10.
   const canReuploadTug10 = (d: ReturDokumen): boolean =>
     !gudangView || isMaster || d.pengawasId === user?.id;
+
+  // Buka dialog isian form: ambil detail (form_data per unit) + definisi form (label).
+  const onViewForm = async (d: ReturDokumen) => {
+    setViewDoc(d);
+    setViewData(null);
+    setViewLoading(true);
+    try {
+      const detail = await returApi<ReturDetail>(`/retur/${d.id}`);
+      let def: FormDefinition | null = null;
+      try {
+        const fd = await returApi<{ formKey: string | null; definition: FormDefinition | null; samplingEnabled: boolean }>(`/retur/form-def/${d.materialId}`);
+        def = fd.definition ?? null;
+      } catch { def = null; }
+      setViewData({ detail, def });
+    } catch (err) {
+      toast({ title: "Gagal memuat isian form", description: (err as Error).message, variant: "destructive" });
+      setViewDoc(null);
+    } finally {
+      setViewLoading(false);
+    }
+  };
 
   const toggle = (id: number) => {
     setSelected((prev) => {
@@ -652,6 +685,14 @@ export function RiwayatTab() {
                           {tug10Busy === d.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Camera className="h-3.5 w-3.5" />}
                         </Button>
                       )}
+                      <Button
+                        size="sm" variant="ghost" className="h-7 w-7 shrink-0"
+                        onClick={() => void onViewForm(d)}
+                        aria-label={`Lihat isian form dokumen ${d.id}`}
+                        title="Lihat angka/isian yang diinput di form"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                      </Button>
                     </div>
                   </TableCell>
                   {canDelete && (
@@ -768,6 +809,43 @@ export function RiwayatTab() {
       className="hidden"
       onChange={(e) => void onTug10ReuploadFile(e)}
     />
+    {/* Dialog isian form — angka/isian yang diinput di form, per unit. */}
+    <Dialog open={!!viewDoc} onOpenChange={(o) => { if (!o) { setViewDoc(null); setViewData(null); } }}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle className="text-sm">Isian Form — Dokumen #{viewDoc?.id}</DialogTitle>
+          <DialogDescription>{viewDoc?.materialName}</DialogDescription>
+        </DialogHeader>
+        {viewLoading ? (
+          <div className="flex items-center justify-center py-10"><Loader2 className="h-5 w-5 animate-spin" /></div>
+        ) : viewData?.detail ? (
+          (() => {
+            const unitsWithForm = viewData.detail.units.filter((u) => u.formData && Object.keys(u.formData).length > 0);
+            return unitsWithForm.length === 0 ? (
+              <p className="text-sm text-muted-foreground">Tidak ada isian form pada dokumen ini.</p>
+            ) : (
+              <div className="max-h-[60vh] space-y-3 overflow-y-auto pr-1">
+                {unitsWithForm.map((u) => (
+                  <div key={u.id} className="rounded-md border p-3">
+                    <p className="mb-2 text-xs font-semibold">{u.label}{u.materialName ? ` — ${u.materialName}` : ""}{u.sn ? ` (SN: ${u.sn})` : ""}</p>
+                    <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm">
+                      {Object.entries(u.formData!).map(([k, v]) => (
+                        <div key={k} className="contents">
+                          <dt className="text-muted-foreground">{formFieldLabel(viewData.def, k)}</dt>
+                          <dd className="font-medium">{v || "-"}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </div>
+                ))}
+              </div>
+            );
+          })()
+        ) : (
+          <p className="text-sm text-muted-foreground">Tidak ada data.</p>
+        )}
+      </DialogContent>
+    </Dialog>
     </>
   );
 }
