@@ -1471,6 +1471,64 @@ router.put("/retur/:id/inspeksi", async (req: Request, res: Response) => {
 
 // ═══ ROUTE DYNAMIC — setelah statis; :id dijaga numerik ════════════════════════
 
+// ─── PUT /api/retur/:id/tug10 — unggah ulang foto TUG10 (tandatangan lengkap) ───
+// Master boleh semua; selain master hanya pembuat dokumen. File lama di Drive
+// dihapus (best-effort) supaya folder dokumen rapi dengan satu TUG10 terbaru.
+router.put("/retur/:id/tug10", async (req, res): Promise<void> => {
+  const actor = await requireReturUser(req, res);
+  if (!actor) return;
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) { res.status(400).json({ error: "ID tidak valid" }); return; }
+
+  const body = bodyObject(req);
+  const tug10 = body.tug10;
+  if (!isImageDataUrl(tug10)) { res.status(400).json({ error: "Foto TUG10 harus berformat gambar" }); return; }
+  if (typeof tug10 === "string" && tug10.length > 11_000_000) { res.status(400).json({ error: "Foto TUG10 maksimal ±8 MB" }); return; }
+
+  const doc = await pool.query(
+    "SELECT id, tug10_file_id, folder_file_id, pengawas_id FROM retur_dokumen WHERE id = $1",
+    [id]
+  );
+  if (doc.rows.length === 0) { res.status(404).json({ error: "Dokumen retur tidak ditemukan" }); return; }
+  const docRow = doc.rows[0] as { id: number; tug10_file_id: string | null; folder_file_id: string | null; pengawas_id: number };
+  if (actor.role !== "master" && docRow.pengawas_id !== actor.id) {
+    res.status(403).json({ error: "Hanya pembuat dokumen atau master yang dapat mengganti foto TUG10" }); return;
+  }
+
+  const drive = await getReturDriveStatus();
+  if (!drive.connected) { res.status(400).json({ error: DRIVE_NOT_CONNECTED_MSG }); return; }
+
+  // Folder tujuan: folder dokumen (struktur baru) atau folder root Retur (dokumen lama tanpa folder).
+  const folderId = docRow.folder_file_id ?? (await ensureReturFolder());
+  const ext = extFromDataUrl(tug10);
+  let up: { fileId: string; webViewLink: string };
+  try {
+    up = await uploadReturDataUrl(tug10, `TUG10-dok${id}-${Date.now()}.${ext}`, folderId);
+  } catch (err) {
+    logger.error({ err, docId: id }, "Retur: upload TUG10 ulang gagal");
+    res.status(502).json({ error: "Gagal mengunggah foto TUG10 ke Google Drive" }); return;
+  }
+
+  try {
+    await pool.query(
+      "UPDATE retur_dokumen SET tug10_file_id = $1, tug10_link = $2 WHERE id = $3",
+      [up.fileId, up.webViewLink, id]
+    );
+  } catch (err) {
+    logger.error({ err, docId: id }, "Retur: gagal simpan TUG10 baru ke DB");
+    res.status(500).json({ error: "Gagal menyimpan foto TUG10" }); return;
+  }
+
+  // Hapus file TUG10 lama dari Drive (best-effort) — kegagalan tidak membatalkan.
+  if (docRow.tug10_file_id && docRow.tug10_file_id !== up.fileId) {
+    try { await deleteReturFile(docRow.tug10_file_id); }
+    catch (err) { logger.warn({ err, fileId: docRow.tug10_file_id, docId: id }, "Retur: gagal hapus file TUG10 lama (best-effort)"); }
+  }
+
+  logger.info({ docId: id, actor: actor.username, newFileId: up.fileId }, "Retur: TUG10 diunggah ulang");
+  res.json({ ok: true, id, tug10FileId: up.fileId, tug10Link: up.webViewLink });
+});
+
 // ─── GET /api/retur/:id — detail penuh (gudang ATAU pengawas pemilik) ───────────
 router.get("/retur/:id", async (req, res): Promise<void> => {
   const actor = await requireReturUser(req, res);

@@ -4,7 +4,7 @@
 // sepenuhnya CLIENT-SIDE (exceljs + jspdf). Bytes foto diambil via GET /api/retur/file/:fileId.
 // Master dapat mengoreksi hasil verifikasi (PUT /api/retur/:id/verify-items) dan menghapus
 // dokumen (DELETE /api/retur/:id) — tombol aksi per baris + dialog konfirmasi hapus.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import * as exceljsNs from "exceljs";
 // d.ts exceljs memakai named exports tetapi Vite pre-bundel build UMD-nya, jadi anggota
 // modul bisa berada di bawah `default`; bundel boundary ini diberi tipe sekali di sini.
@@ -30,14 +30,14 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import { useAuth } from "@/lib/auth";
-import { Ban, CheckCircle2, ClipboardList, Download, FileSpreadsheet, FileText, Loader2, Paperclip, Pencil, Printer, Search, Trash2 } from "lucide-react";
+import { Ban, Camera, CheckCircle2, ClipboardList, Download, FileSpreadsheet, FileText, Loader2, Paperclip, Pencil, Printer, Search, Trash2 } from "lucide-react";
 import { DriveImg } from "./drive-img";
 import { buildFormWorkbook, buildMultiFormWorkbook, formFilename, type FormWorkbookEntry } from "./form-xlsx";
 import type { FormDefinition } from "./shared";
 import {
   hasilDisplay, ReturDetail, ReturDokumen, ReturTemplateItem,
   KEPUTUSAN_BADGE, KEPUTUSAN_LABEL, Keputusan,
-  downloadBlob, fetchReturFile, fmtTanggal, isReturGudang, notifyReturChanged, returApi,
+  downloadBlob, fetchReturFile, fmtTanggal, isReturGudang, notifyReturChanged, readFileCompressed, returApi,
 } from "./shared";
 
 interface DocFiles {
@@ -75,6 +75,10 @@ export function RiwayatTab() {
   const [rejecting, setRejecting] = useState(false);
   // Nomor Inspeksi PER MATERIAL — hanya master, diisi setelah verifikasi selesai.
   const isMaster = user?.role === "master";
+  // Unggah ulang foto TUG10 (tandatangan lengkap) — pembuat dokumen atau master.
+  const tug10ReuploadTarget = useRef<number | null>(null);
+  const tug10ReuploadInputRef = useRef<HTMLInputElement | null>(null);
+  const [tug10Busy, setTug10Busy] = useState<number | null>(null);
   const [toInspeksi, setToInspeksi] = useState<ReturDokumen | null>(null);
   const [inspeksiValues, setInspeksiValues] = useState<Record<number, string>>({});
   const [savingInspeksi, setSavingInspeksi] = useState(false);
@@ -145,6 +149,32 @@ export function RiwayatTab() {
     const t = setTimeout(loadDocs, 300);
     return () => clearTimeout(t);
   }, [loadDocs]);
+
+  // Unggah ulang foto TUG10 — file dipilih → kompres → PUT /retur/:id/tug10 → refresh list.
+  const onTug10ReuploadFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    const docId = tug10ReuploadTarget.current;
+    if (!file || docId === null) return;
+    setTug10Busy(docId);
+    try {
+      const dataUrl = await readFileCompressed(file);
+      await returApi<{ ok: boolean; tug10FileId: string; tug10Link: string | null }>(`/retur/${docId}/tug10`, {
+        method: "PUT",
+        body: JSON.stringify({ tug10: dataUrl }),
+      });
+      loadDocs();
+      toast({ title: `TUG10 dokumen #${docId} diganti`, description: "Berkas kini memakai foto TUG10 terbaru (tandatangan lengkap)." });
+    } catch (err) {
+      toast({ title: "Gagal mengganti foto TUG10", description: (err as Error).message, variant: "destructive" });
+    } finally {
+      setTug10Busy(null);
+    }
+  };
+
+  // Pembuat dokumen (view pengawas = semua miliknya) ATAU master boleh unggah ulang TUG10.
+  const canReuploadTug10 = (d: ReturDokumen): boolean =>
+    !gudangView || isMaster || d.pengawasId === user?.id;
 
   const toggle = (id: number) => {
     setSelected((prev) => {
@@ -609,7 +639,20 @@ export function RiwayatTab() {
                     )}
                   </TableCell>
                   <TableCell>
-                    <DriveImg fileId={d.tug10FileId} alt={`TUG10 #${d.id}`} />
+                    <div className="flex items-center gap-1">
+                      <DriveImg fileId={d.tug10FileId} alt={`TUG10 #${d.id}`} />
+                      {canReuploadTug10(d) && (
+                        <Button
+                          size="sm" variant="ghost" className="h-7 w-7 shrink-0"
+                          disabled={tug10Busy === d.id}
+                          onClick={() => { tug10ReuploadTarget.current = d.id; tug10ReuploadInputRef.current?.click(); }}
+                          aria-label={`Unggah ulang foto TUG10 dokumen ${d.id}`}
+                          title="Unggah ulang foto TUG10 (tandatangan lengkap)"
+                        >
+                          {tug10Busy === d.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Camera className="h-3.5 w-3.5" />}
+                        </Button>
+                      )}
+                    </div>
                   </TableCell>
                   {canDelete && (
                     <TableCell>
@@ -716,6 +759,14 @@ export function RiwayatTab() {
     <EditVerifyDialog
       doc={editDoc}
       onClose={(saved) => { setEditDoc(null); if (saved) { notifyReturChanged(); loadDocs(); } }}
+    />
+    {/* Input tersembunyi — pilihan file untuk unggah ulang foto TUG10. */}
+    <input
+      ref={tug10ReuploadInputRef}
+      type="file"
+      accept="image/*"
+      className="hidden"
+      onChange={(e) => void onTug10ReuploadFile(e)}
     />
     </>
   );
