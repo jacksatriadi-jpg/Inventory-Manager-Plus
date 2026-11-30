@@ -641,7 +641,7 @@ export function RiwayatTab() {
                     <Checkbox checked={selected.has(d.id)} onCheckedChange={() => toggle(d.id)} aria-label={`Pilih dokumen ${d.id}`} />
                   </TableCell>
                   <TableCell className="font-mono">{d.id}</TableCell>
-                  <TableCell className="font-mono text-xs">RET/{d.id}</TableCell>
+                  <TableCell className="font-mono text-xs" title={d.catatan || undefined}>{d.catatan || "-"}</TableCell>
                   <TableCell title={(d.materials ?? []).map((m) => m.name).join(", ")}>{(d.materials?.length ?? 0) > 1 ? `${d.materials![0].name} +${d.materials!.length - 1}` : d.materialName}</TableCell>
                   <TableCell>{d.pengawasName ?? "-"}</TableCell>
                   <TableCell>{d.gudangName ?? "-"}</TableCell>
@@ -821,7 +821,7 @@ export function RiwayatTab() {
         </DialogHeader>
         <div className="flex items-center justify-between rounded-md bg-muted/50 px-3 py-2 text-sm">
           <span className="text-muted-foreground">Nomor Pengembalian</span>
-          <span className="font-mono font-semibold">RET/{viewDoc?.id}</span>
+          <span className="font-mono font-semibold">{viewDoc?.catatan || "-"}</span>
         </div>
         {viewLoading ? (
           <div className="flex items-center justify-center py-10"><Loader2 className="h-5 w-5 animate-spin" /></div>
