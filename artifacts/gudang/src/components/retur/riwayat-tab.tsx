@@ -171,7 +171,9 @@ export function RiwayatTab() {
     setTug10Busy(docId);
     try {
       const dataUrl = await readFileCompressed(file);
-      await returApi<{ ok: boolean; tug10FileId: string; tug10Link: string | null }>(`/retur/${docId}/tug10`, {
+      // PENTING: returApi sudah mem-prefix "/api/retur" — path TIDAK boleh mulai "/retur/"
+      // (double prefix => /api/retur/retur/... => 404 "Permintaan gagal (404)").
+      await returApi<{ ok: boolean; tug10FileId: string; tug10Link: string | null }>(`/${docId}/tug10`, {
         method: "PUT",
         body: JSON.stringify({ tug10: dataUrl }),
       });
