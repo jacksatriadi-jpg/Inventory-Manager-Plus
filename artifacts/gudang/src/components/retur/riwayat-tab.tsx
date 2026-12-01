@@ -676,7 +676,9 @@ export function RiwayatTab() {
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-1">
-                      <DriveImg fileId={d.tug10FileId} alt={`TUG10 #${d.id}`} className="h-20 w-20" />
+                      {/* Thumbnail proporsional: kotak seragam h-20 w-28 utk layout tabel,
+                          foto utuh tanpa crop/gepeng (object-contain). Klik = perbesar. */}
+                      <DriveImg fileId={d.tug10FileId} alt={`TUG10 #${d.id}`} className="h-20 w-28" imgClassName="h-20 w-28 bg-muted object-contain" />
                       {canReuploadTug10(d) && (
                         <Button
                           size="sm" variant="ghost" className="h-7 w-7 shrink-0"
