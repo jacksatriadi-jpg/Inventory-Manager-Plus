@@ -1,7 +1,11 @@
 // Tab BUAT: pengawas membuat dokumen retur — foto TUG10 (mandatori, kompresi 1280/0.72),
 // MULTI-MATERIAL: satu dokumen berisi beberapa grup material; tiap grup punya repeater unit
 // dan ceklist dari template material masing-masing (material tidak boleh dobel dalam 1 dokumen).
+// Dua jalur tambahan (proses dua tahap): mode INTAKE = dokumen baru hanya berisi foto TUG.10 +
+// nomor (POST /intake, tanpa material/ceklist, draft tidak dipakai), dan mode EDIT/Lengkapi
+// (?dok=<id> dari Riwayat): dokumen intake dibuka kembali lalu dilengkapi via PUT /:id/lengkapi.
 import { useEffect, useRef, useState } from "react";
+import { useLocation } from "wouter";
 
 import { useToast } from "@/hooks/use-toast";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,7 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Camera, FileText, ImageOff, ImagePlus, Loader2, PackageX, Paperclip, Plus, Trash2, Building2 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
-import { DEFAULT_RESULT_OPTIONS, FormDefinition, ReturTemplateItem, fmtTanggal, readFileCompressed, returApi, useReturMaterials } from "./shared";
+import { DEFAULT_RESULT_OPTIONS, FormDefinition, ReturDetail, ReturTemplateItem, fmtTanggal, readFileCompressed, returApi, useReturMaterials } from "./shared";
 import { MaterialPicker } from "./material-picker";
 import { clearReturDraft, deleteServerDraft, draftHasContent, fetchServerDraft, liteDraft, loadReturDraft, photoSignature, pushServerDraft, ReturDraft, saveReturDraft } from "./draft-store";
 
@@ -67,8 +71,9 @@ const makeUnit = (n: number, labels: string[]): UnitForm => ({
   formData: {},
 });
 
-export function BuatTab() {
+export function BuatTab({ editDokId = null }: { editDokId?: number | null } = {}) {
   const { toast } = useToast();
+  const [, setLocation] = useLocation();
   const { data: materials } = useReturMaterials();
   // Material tanpa template ceklist/formulir tidak bisa dipakai retur (guard juga di API).
   const [tplOkIds, setTplOkIds] = useState<Set<string> | null>(null);
@@ -83,6 +88,15 @@ export function BuatTab() {
   const [catatan, setCatatan] = useState("");
   const [groups, setGroups] = useState<MatGroup[]>(() => [emptyGroup()]);
   const [saving, setSaving] = useState(false);
+
+  // Proses dua tahap (Jack, Des 2026): mode 'intake' = dokumen baru HANYA foto TUG.10 +
+  // nomor (POST /intake); 'edit' = melengkapi dokumen intake bawaan ?dok= dari Riwayat
+  // (PUT /:id/lengkapi). Draft IndexedDB TIDAK dipakai pada kedua jalur ini.
+  const [mode, setMode] = useState<"full" | "intake">("full");
+  const [editDoc, setEditDoc] = useState<ReturDetail | null>(null);
+  const editing = editDokId != null;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
 
   const tug10InputRef = useRef<HTMLInputElement>(null);
   const itemFileRef = useRef<HTMLInputElement>(null);
@@ -173,7 +187,7 @@ export function BuatTab() {
   const buildDraftNow = (): ReturDraft => ({ savedAt: Date.now(), ...draftPayloadRef.current });
 
   const persistDraftNow = () => {
-    if (!draftKey || restoringRef.current) return;
+    if (!draftKey || restoringRef.current || editing || modeRef.current === "intake") return;
     const d = buildDraftNow();
     if (draftHasContent(d)) void saveReturDraft(draftKey, d);
     else void clearReturDraft(draftKey);
@@ -184,7 +198,7 @@ export function BuatTab() {
   // Sinkron ke server (debounce lebih panjang — payload bisa berisi foto).
   // Lite push dipakai selama susunan foto tidak berubah (hemat kuota HP).
   const pushDraftToServer = () => {
-    if (!draftKey || restoringRef.current) return;
+    if (!draftKey || restoringRef.current || editing || modeRef.current === "intake") return;
     const d = buildDraftNow();
     if (!draftHasContent(d)) return;
     const sig = photoSignature(d);
@@ -200,6 +214,7 @@ export function BuatTab() {
   // Sumber: IndexedDB lokal DAN salinan server; yang lebih baru dipakai
   // (draft dari device lain ikut dipulihkan, lalu di-cache ke IndexedDB).
   useEffect(() => {
+    if (editDokId != null) return; // mode edit/lengkapi: bukan wilayah draft
     if (!draftKey || draftReadyRef.current === draftKey) return;
     draftReadyRef.current = draftKey;
     restoringRef.current = true;
@@ -242,16 +257,41 @@ export function BuatTab() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftKey]);
 
+  // ---------- MODE EDIT / LENGKAPI: muat dokumen intake bawaan ?dok= ----------
+  useEffect(() => {
+    if (editDokId == null) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const d = await returApi<ReturDetail>(`/${editDokId}`);
+        if (cancelled) return;
+        if (d.status !== "intake") {
+          toast({ title: "Dokumen tidak berstatus intake", description: "Hanya dokumen intake yang dapat dilengkapi dari halaman ini.", variant: "destructive" });
+          setLocation("/retur?tab=riwayat");
+          return;
+        }
+        setCatatan(d.catatan ?? "");
+        setEditDoc(d);
+      } catch (e) {
+        if (cancelled) return;
+        toast({ title: "Gagal memuat dokumen", description: (e as Error).message, variant: "destructive" });
+        setLocation("/retur?tab=riwayat");
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editDokId]);
+
   // Autosave lokal dengan debounce 800 ms; form kosong = hapus draft.
   useEffect(() => {
-    if (!draftKey || restoringRef.current) return;
+    if (!draftKey || restoringRef.current || editing || mode === "intake") return;
     const t = setTimeout(persistDraftNow, 800);
     return () => clearTimeout(t);
   }, [tug10, catatan, groups, draftKey]);
 
   // Autosave server dengan debounce 4 s (ringan untuk kuota; foto hanya naik saat berubah).
   useEffect(() => {
-    if (!draftKey || restoringRef.current) return;
+    if (!draftKey || restoringRef.current || editing || mode === "intake") return;
     const t = setTimeout(() => pushRef.current(), 4000);
     return () => clearTimeout(t);
   }, [tug10, catatan, groups, draftKey]);
@@ -347,7 +387,7 @@ export function BuatTab() {
   };
 
   const save = async () => {
-    if (!tug10) { toast({ title: "Foto TUG10 wajib diunggah", variant: "destructive" }); return; }
+    if (!editing && !tug10) { toast({ title: "Foto TUG10 wajib diunggah", variant: "destructive" }); return; }
     if (!catatan.trim()) { toast({ title: "Nomor Pengembalian (TUG 10) wajib diisi", description: "Masukkan nomor TUG 10 pada kolom Nomor Pengembalian sebelum menyimpan.", variant: "destructive" }); return; }
     if (groups.some((g) => !g.materialId)) {
       toast({ title: "Pilih material untuk semua grup", description: "Grup tanpa material harus dipilih materialnya atau dihapus dulu.", variant: "destructive" }); return;
@@ -385,25 +425,32 @@ export function BuatTab() {
     const lampiranMerged = groups.flatMap((g) => g.lampiranFiles);
     setSaving(true);
     try {
-      await returApi("", {
-        method: "POST",
-        body: JSON.stringify({
-          tug10Photo: tug10,
-          catatan: catatan.trim(),
-          ...(lampiranMerged.length > 0 ? { lampiran: lampiranMerged } : {}),
-          materials: groups.map((g) => ({
-            materialId: Number(g.materialId),
-            ...(g.samplingMode && /^\d+$/.test(g.jumlahUnit.trim()) ? { jumlahUnit: Number(g.jumlahUnit.trim()) } : {}),
-            units: g.units.map((u) => ({
-              label: u.label,
-              items: u.items
-                .filter((it) => it.hasil)
-                .map((it) => ({ label: it.label, hasil: it.hasil, catatan: it.catatan, foto: it.foto })),
-              ...(g.formDef ? { formData: Object.fromEntries(Object.entries(u.formData ?? {}).filter(([, v]) => v.trim())) } : {}),
-            })),
+      const body: Record<string, unknown> = {
+        catatan: catatan.trim(),
+        ...(lampiranMerged.length > 0 ? { lampiran: lampiranMerged } : {}),
+        materials: groups.map((g) => ({
+          materialId: Number(g.materialId),
+          ...(g.samplingMode && /^\d+$/.test(g.jumlahUnit.trim()) ? { jumlahUnit: Number(g.jumlahUnit.trim()) } : {}),
+          units: g.units.map((u) => ({
+            label: u.label,
+            items: u.items
+              .filter((it) => it.hasil)
+              .map((it) => ({ label: it.label, hasil: it.hasil, catatan: it.catatan, foto: it.foto })),
+            ...(g.formDef ? { formData: Object.fromEntries(Object.entries(u.formData ?? {}).filter(([, v]) => v.trim())) } : {}),
           })),
-        }),
+        })),
+      };
+      // Lengkapi intake: foto TUG.10 TIDAK dikirim ulang — server memakai foto peninggalan intake.
+      if (!editing) body.tug10Photo = tug10;
+      await returApi(editing ? `/${editDokId}/lengkapi` : "", {
+        method: editing ? "PUT" : "POST",
+        body: JSON.stringify(body),
       });
+      if (editing) {
+        toast({ title: "Dokumen intake selesai dilengkapi", description: "Status: sudah dicek pengawas, menunggu verifikasi gudang. Dokumen tampil di Riwayat seperti retur biasa." });
+        setLocation("/retur?tab=riwayat");
+        return;
+      }
       toast({ title: "Dokumen retur tersimpan", description: "Status: sudah dicek pengawas, menunggu verifikasi gudang. Formulir bisa dicetak dari tab Riwayat — pilih dokumen, klik Cetak Formulir." });
       setTug10(""); setCatatan(""); setGroups([emptyGroup()]);
       if (draftKey) void clearReturDraft(draftKey);
@@ -411,6 +458,24 @@ export function BuatTab() {
       setDraftInfo(null);
     } catch (e) {
       toast({ title: "Gagal menyimpan dokumen", description: (e as Error).message, variant: "destructive" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Simpan dokumen INTAKE: hanya foto TUG.10 + nomor. Nomor dobel ditolak server (409,
+  // QR stiker menautkan fisik ke nomor) — pesan error server ditampilkan apa adanya.
+  const saveIntake = async () => {
+    if (!tug10) { toast({ title: "Foto TUG10 wajib diunggah", variant: "destructive" }); return; }
+    if (!catatan.trim()) { toast({ title: "Nomor TUG.10 wajib diisi", description: "Nomor ini jadi kunci pencarian & isi QR stiker — harus sesuai surat TUG.10 fisik.", variant: "destructive" }); return; }
+    setSaving(true);
+    try {
+      await returApi("/intake", { method: "POST", body: JSON.stringify({ tug10Photo: tug10, catatan: catatan.trim() }) });
+      toast({ title: "Dokumen intake tersimpan", description: "Isian formulir dapat diselesaikan nanti dari Riwayat (tombol Lengkapi), dan Stiker QR siap dicetak untuk ditempel di material." });
+      setTug10(""); setCatatan("");
+      setLocation("/retur?tab=riwayat&status=intake");
+    } catch (e) {
+      toast({ title: "Gagal menyimpan intake", description: (e as Error).message, variant: "destructive" });
     } finally {
       setSaving(false);
     }
@@ -440,7 +505,41 @@ export function BuatTab() {
           </Button>
         </div>
       )}
+      {!editing && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-muted-foreground mr-1">Jalur input:</span>
+          <Button variant={mode === "full" ? "default" : "outline"} size="sm" onClick={() => setMode("full")}>
+            <FileText className="h-4 w-4 mr-2" /> Formulir Retur Lengkap
+          </Button>
+          <Button variant={mode === "intake" ? "default" : "outline"} size="sm" onClick={() => setMode("intake")}>
+            <Camera className="h-4 w-4 mr-2" /> Intake TUG.10 (foto + nomor)
+          </Button>
+          {mode === "intake" && (
+            <p className="text-xs text-muted-foreground basis-full sm:basis-auto">
+              Untuk di lapangan: foto surat TUG.10 + nomor saja, dokumen langsung tersimpan. Isian formulir menyusul dari Riwayat (tombol Lengkapi).
+            </p>
+          )}
+        </div>
+      )}
+      {editing && !editDoc && (
+        <div className="rounded-lg border p-3 flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin" /> Memuat dokumen intake #{editDokId}...
+        </div>
+      )}
       <div className="grid gap-6 lg:grid-cols-2">
+        {editing ? (
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base flex items-center gap-2"><FileText className="h-4 w-4" /> Foto TUG.10 sudah tersimpan</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <p className="text-sm text-muted-foreground">
+                Foto TUG.10 dokumen intake #{editDokId ?? ""} sudah tersimpan di sistem dan tetap dipakai &mdash; tidak perlu diunggah ulang.
+                Untuk menggantinya, buka dokumen ini di tab Riwayat lalu gunakan tombol ganti foto.
+              </p>
+            </CardContent>
+          </Card>
+        ) : (
         <Card>
           <CardHeader>
             <CardTitle className="text-base flex items-center gap-2"><FileText className="h-4 w-4" /> Foto Surat TUG10 (wajib)</CardTitle>
@@ -473,6 +572,7 @@ export function BuatTab() {
               )}
           </CardContent>
         </Card>
+        )}
 
         <Card>
           <CardHeader>
@@ -481,14 +581,15 @@ export function BuatTab() {
           <CardContent className="space-y-4">
             <div className="space-y-2">
               <Label>Nomor Pengembalian (TUG 10) <span className="text-red-600 font-bold" title="Wajib diisi">*</span></Label>
-              <Textarea value={catatan} onChange={(e) => setCatatan(e.target.value)} placeholder="Masukkan Nomor Pengembalian / Nomor TUG 10... (berlaku untuk semua material di dokumen ini)" rows={4} />
+              <Textarea value={catatan} onChange={(e) => setCatatan(e.target.value)} readOnly={editing} placeholder="Masukkan Nomor Pengembalian / Nomor TUG 10... (berlaku untuk semua material di dokumen ini)" rows={4} />
+              {editing && <p className="text-xs text-muted-foreground">Nomor terkunci — mengikuti dokumen intake yang sedang dilengkapi.</p>}
             </div>
             <p className="text-xs text-muted-foreground">Satu dokumen bisa memuat beberapa material berbeda — tiap material punya unit &amp; daftar pemeriksaan sendiri. Tambahkan lewat tombol &quot;Tambah Material&quot; di bawah.</p>
           </CardContent>
         </Card>
       </div>
 
-      {groups.map((g, gi) => {
+      {mode !== "intake" && groups.map((g, gi) => {
         const taken = new Set(groups.filter((_, i) => i !== gi).map((gg) => gg.materialId).filter(Boolean));
         return (
           <div key={g.key} className="space-y-4">
@@ -675,11 +776,14 @@ export function BuatTab() {
       })}
 
       <div className="flex flex-wrap items-center gap-3">
-        <Button variant="secondary" onClick={addGroup}>
-          <Plus className="h-4 w-4 mr-2" /> Tambah Material
-        </Button>
-        <Button onClick={save} disabled={saving}>
-          {saving && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Simpan Dokumen Retur
+        {mode !== "intake" && (
+          <Button variant="secondary" onClick={addGroup}>
+            <Plus className="h-4 w-4 mr-2" /> Tambah Material
+          </Button>
+        )}
+        <Button onClick={mode === "intake" ? saveIntake : save} disabled={saving || (editing && editDoc == null)}>
+          {saving && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+          {mode === "intake" ? "Simpan Dokumen Intake" : editing ? "Simpan & Lengkapi Dokumen" : "Simpan Dokumen Retur"}
         </Button>
       </div>
 

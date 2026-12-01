@@ -110,7 +110,7 @@ export default function Retur() {
         </TabsList>
 
         <TabsContent value="buat" className="mt-6">
-          <BuatTab />
+          <BuatTab editDokId={tab === "buat" ? dok : null} />
         </TabsContent>
         {gudang && (
           <TabsContent value="verifikasi" className="mt-6">
