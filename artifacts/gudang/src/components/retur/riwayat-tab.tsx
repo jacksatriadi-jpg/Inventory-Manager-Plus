@@ -826,19 +826,6 @@ export function RiwayatTab() {
           <span className="text-muted-foreground">Nomor Pengembalian</span>
           <span className="font-mono font-semibold">{viewDoc?.catatan || "-"}</span>
         </div>
-        {/* Foto TUG10 TERBARU — selalu fileId current dari dokumen (foto hasil unggah ulang
-            memakai fileId baru, jadi yang tampil selalu versi terbaru). ID diambil dari
-            detail yang baru dimuat; fallback baris list agar foto tampil selama isian form
-            masih dimuat. */}
-        {(() => {
-          const tug10Id = viewData?.detail?.tug10FileId ?? viewDoc?.tug10FileId;
-          return tug10Id ? (
-            <div className="rounded-md border p-3">
-              <p className="mb-2 text-xs font-semibold text-muted-foreground">Foto TUG10</p>
-              <DriveImg fileId={tug10Id} alt={`TUG10 #${viewDoc?.id}`} className="h-64 w-48" imgClassName="mx-auto block max-h-[70vh] w-auto max-w-full" />
-            </div>
-          ) : null;
-        })()}
         {viewLoading ? (
           <div className="flex items-center justify-center py-10"><Loader2 className="h-5 w-5 animate-spin" /></div>
         ) : viewData?.detail ? (

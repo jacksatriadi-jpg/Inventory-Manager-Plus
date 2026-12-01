@@ -3,7 +3,8 @@
 // object URL dalam cache Map level-modul agar thumbnail yang sama tidak diunduh dua kali.
 import { useEffect, useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Loader2, ImageOff } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Loader2, ImageOff, ZoomIn, ZoomOut, Maximize } from "lucide-react";
 import { fetchReturFile } from "./shared";
 
 const objectUrlCache = new Map<string, string>();
@@ -33,6 +34,10 @@ export function DriveImg({ fileId, alt, className, imgClassName, endpoint }: { f
   const [url, setUrl] = useState<string | null>(() => objectUrlCache.get(fileId) ?? null);
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState(false);
+  // Magnify utk SEMUA foto yang dibuka (viewr di DriveImg): skala 1 = pas dialog;
+  // >1 = lebar dikalikan, wadah overflow-auto => gulir utk geser. Reset saat dialog ditutup.
+  const [scale, setScale] = useState(1);
+  const clampZoom = (v: number) => Math.min(6, Math.max(1, Math.round(v * 100) / 100));
 
   useEffect(() => {
     if (url || failed) return;
@@ -59,15 +64,35 @@ export function DriveImg({ fileId, alt, className, imgClassName, endpoint }: { f
   }
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} title="Klik untuk memperbesar" className="block">
+      <button type="button" onClick={() => { setScale(1); setOpen(true); }} title="Klik untuk memperbesar" className="block">
         <img src={url} alt={alt ?? "Foto retur"} className={`${imgClassName ?? `${className ?? "h-14 w-14"} object-cover`} rounded border cursor-zoom-in`} />
       </button>
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) setScale(1); }}>
         <DialogContent className="max-w-3xl">
           <DialogHeader>
             <DialogTitle className="text-sm">{alt ?? "Foto retur"}</DialogTitle>
           </DialogHeader>
-          <img src={url} alt={alt ?? "Foto retur"} className="w-full max-h-[75vh] object-contain rounded border" />
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="outline" disabled={scale <= 1} onClick={() => setScale(clampZoom(scale / 1.4))} aria-label="Perkecil foto">
+              <ZoomOut className="h-4 w-4" />
+            </Button>
+            <Button size="sm" variant="outline" disabled={scale >= 6} onClick={() => setScale(clampZoom(scale * 1.4))} aria-label="Perbesar foto">
+              <ZoomIn className="h-4 w-4" />
+            </Button>
+            <Button size="sm" variant="ghost" disabled={scale === 1} onClick={() => setScale(1)} aria-label="Reset zoom">
+              <Maximize className="h-4 w-4" /> Sesuaikan
+            </Button>
+            <span className="text-xs text-muted-foreground tabular-nums">{Math.round(scale * 100)}%</span>
+          </div>
+          <div className="max-h-[70vh] overflow-auto rounded border bg-muted/30">
+            <img
+              src={url} alt={alt ?? "Foto retur"}
+              onClick={() => setScale(scale > 1 ? 1 : 2.5)}
+              className={`block max-w-none ${scale > 1 ? "cursor-zoom-out" : "w-full max-h-[70vh] object-contain cursor-zoom-in"}`}
+              style={scale > 1 ? { width: `${scale * 100}%` } : undefined}
+            />
+          </div>
+          <p className="text-xs text-muted-foreground">Klik foto / tombol + utk memperbesar, lalu gulir utk menggeser.</p>
         </DialogContent>
       </Dialog>
     </>
