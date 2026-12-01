@@ -251,8 +251,8 @@ interface LampiranFile { name: string; fileId: string; webViewLink: string }
 
 interface ReturDetail {
   id: number;
-  materialId: number;
-  materialName: string;
+  materialId: number | null; // null pada dokumen intake
+  materialName: string | null;
   materialCode: string | null; // kode human-readable material (mis. "MCB 3PH 16A") — untuk judul formulir fase
   status: string;
   jumlahUnit: number | null; // total unit deklaratif dokumen sampling
@@ -274,7 +274,8 @@ interface ReturDetail {
   unitCount: number;
   materials: { id: number; name: string; code: string | null; jumlahUnit: number | null; nomorInspeksi: string | null }[]; // multi-material per dokumen
   createdAt: string;
-  checkedAt: string;
+  checkedAt: string | null; // null pada dokumen intake
+  parafGudang: boolean; // TUG.10 sudah di-paraf petugas gudang (ciri fisik diterima)
   completedAt: string | null;
   units: ReturUnitDetail[];
 }
@@ -303,8 +304,8 @@ interface ReturItemDetail {
 
 interface DocJoinedRow {
   id: number;
-  material_id: number;
-  material_name: string;
+  material_id: number | null; // NULL pada dokumen intake (belum ada material)
+  material_name: string | null;
   material_code: string | null;
   status: string;
   tug10_file_id: string;
@@ -322,7 +323,8 @@ interface DocJoinedRow {
   gudang_company: string | null;
   form_key: string | null;
   created_at: Date;
-  checked_at: Date;
+  checked_at: Date | null; // NULL pada dokumen intake
+  paraf_gudang: boolean;
   completed_at: Date | null;
   unit_count?: number;
   materials?: { id: number; name: string; code: string | null; jumlahUnit: number | null; nomorInspeksi: string | null }[] | null;
@@ -357,9 +359,9 @@ async function buildReturDetail(dokumenId: number): Promise<ReturDetail | null> 
             d.tug10_file_id, d.tug10_link, d.catatan, d.gudang_catatan, d.nomor_inspeksi,
             d.pengawas_id, p.username AS pengawas_name, p.company_name AS pengawas_company,
             d.gudang_id, g.username AS gudang_name, g.company_name AS gudang_company,
-            d.created_at, d.checked_at, d.completed_at
+            d.created_at, d.checked_at, d.completed_at, d.paraf_gudang
      FROM retur_dokumen d
-     JOIN materials m ON m.id = d.material_id
+     LEFT JOIN materials m ON m.id = d.material_id
      JOIN users p ON p.id = d.pengawas_id
      LEFT JOIN users g ON g.id = d.gudang_id
      WHERE d.id = $1`,
@@ -421,7 +423,9 @@ async function buildReturDetail(dokumenId: number): Promise<ReturDetail | null> 
   const materials = matsRes.rows.length > 0
     ? (matsRes.rows as { material_id: number; name: string; code: string | null; jumlah_unit: number | null; nomor_inspeksi: string | null }[])
         .map((x) => ({ id: x.material_id, name: x.name, code: x.code ?? null, jumlahUnit: x.jumlah_unit, nomorInspeksi: x.nomor_inspeksi ?? null }))
-    : [{ id: d.material_id, name: d.material_name, code: d.material_code ?? null, jumlahUnit: d.jumlah_unit ?? null, nomorInspeksi: d.nomor_inspeksi ?? null }];
+    : d.material_id == null
+      ? [] // dokumen intake: memang belum ada material
+      : [{ id: d.material_id, name: d.material_name ?? "", code: d.material_code ?? null, jumlahUnit: d.jumlah_unit ?? null, nomorInspeksi: d.nomor_inspeksi ?? null }];
 
   return {
     id: d.id,
@@ -446,7 +450,8 @@ async function buildReturDetail(dokumenId: number): Promise<ReturDetail | null> 
     unitCount: unitRows.length,
     materials,
     createdAt: new Date(d.created_at).toISOString(),
-    checkedAt: new Date(d.checked_at).toISOString(),
+    checkedAt: d.checked_at ? new Date(d.checked_at).toISOString() : null,
+    parafGudang: d.paraf_gudang ?? false,
     completedAt: d.completed_at ? new Date(d.completed_at).toISOString() : null,
     units,
   };
@@ -831,14 +836,37 @@ router.get("/retur/notifications", async (req, res): Promise<void> => {
     [actor.id],
   );
   const items = rows.rows as NotifRow[];
+  const out: { id: number; dokumenId: number | null; message: string; createdAt: string }[] = items.map((n) => ({
+    id: n.id,
+    dokumenId: n.dokumen_id,
+    message: n.message,
+    createdAt: new Date(n.created_at).toISOString(),
+  }));
+
+  // Pengingat dokumen BELUM LENGKAP (berstatus intake > 24 jam). Ini item TERHITUNG —
+  // tidak disimpan di retur_notifikasi dan tidak bisa "tandai dibaca": tetap muncul
+  // sampai dokumen diselesaikan (memang itu tujuannya).
+  const isGudang = actor.role === "master" || actor.menuAccess.includes("retur:gudang");
+  const remindRes = await pool.query(
+    `SELECT COUNT(*)::int AS n, MIN(d.created_at) AS oldest_at, MIN(d.catatan) AS contoh
+     FROM retur_dokumen d
+     WHERE d.status = 'intake' AND d.created_at < NOW() - INTERVAL '24 hours'
+       AND ($1 = TRUE OR d.pengawas_id = $2)`,
+    [isGudang, actor.id],
+  );
+  const r = remindRes.rows[0] as { n: number; oldest_at: Date | null; contoh: string | null };
+  if (r && r.n > 0) {
+    out.unshift({
+      id: 0,
+      dokumenId: null,
+      message: `Dokumen retur belum lengkap: ${r.n} TUG.10 masih berstatus intake (terlama ${r.contoh ?? "?"}) — mohon selesaikan isian formulir di Riwayat.`,
+      createdAt: r.oldest_at ? new Date(r.oldest_at).toISOString() : new Date().toISOString(),
+    });
+  }
+
   res.json({
-    count: items.length,
-    items: items.map((n) => ({
-      id: n.id,
-      dokumenId: n.dokumen_id,
-      message: n.message,
-      createdAt: new Date(n.created_at).toISOString(),
-    })),
+    count: out.length,
+    items: out,
   });
 });
 
@@ -887,6 +915,80 @@ router.get("/retur/file/:fileId", async (req, res): Promise<void> => {
   }
 });
 
+// ─── POST /api/retur/intake — dokumen intake (foto TUG.10 + nomor saja) ─────────
+// Tahap 1 proses dua tahap: vendor/petugas memotret TUG.10 di lapangan, dokumen
+// langsung tersimpan (status 'intake') TANPA material/ceklist. Nomor TUG.10 wajib
+// dan unik — QR stiker menautkan barang fisik ke nomor ini.
+router.post("/retur/intake", async (req, res): Promise<void> => {
+  const actor = await requireReturUser(req, res);
+  if (!actor) return;
+
+  const body = bodyObject(req);
+  const tug10Photo = body.tug10Photo;
+  const catatan = typeof body.catatan === "string" ? body.catatan.trim() : "";
+  if (!isImageDataUrl(tug10Photo)) { res.status(400).json({ error: "Foto TUG10 wajib diunggah (format image)" }); return; }
+  if (!catatan) { res.status(400).json({ error: "Nomor Pengembalian (TUG 10) wajib diisi" }); return; }
+  if (catatan.length > 200) { res.status(400).json({ error: "Nomor TUG.10 maksimal 200 karakter" }); return; }
+
+  // Guard nomor dobel — QR/stiker menautkan fisik ke nomor ini, jadi duplikat diblokir.
+  const dupRes = await pool.query(
+    `SELECT id FROM retur_dokumen WHERE LOWER(TRIM(catatan)) = LOWER($1) ORDER BY id DESC LIMIT 1`,
+    [catatan],
+  );
+  if (dupRes.rows.length > 0) {
+    res.status(409).json({ error: `Nomor TUG.10 "${catatan}" sudah terdaftar pada dokumen #${dupRes.rows[0].id}`, existingId: dupRes.rows[0].id });
+    return;
+  }
+
+  const drive = await getReturDriveStatus();
+  if (!drive.connected) { res.status(400).json({ error: DRIVE_NOT_CONNECTED_MSG }); return; }
+
+  let docFolderId = "";
+  let tug10File: DriveFile;
+  try {
+    const root = await ensureReturFolder();
+    docFolderId = await ensureChildFolder(`TUG-${formatFolderStamp(new Date())}-${sanitizeFolderName(catatan)}`, root);
+    tug10File = await uploadReturDataUrl(tug10Photo, `TUG10.${extFromDataUrl(tug10Photo)}`, docFolderId);
+  } catch (err: unknown) {
+    logger.error({ err }, "Retur intake: upload TUG10 ke Drive gagal");
+    res.status(502).json({ error: "Gagal mengunggah foto ke Google Drive" });
+    return;
+  }
+
+  const client = await pool.connect();
+  let dokumenId = 0;
+  try {
+    await client.query("BEGIN");
+    const docRes = await client.query(
+      `INSERT INTO retur_dokumen (material_id, tug10_file_id, tug10_link, folder_file_id, catatan, pengawas_id, status)
+       VALUES (NULL, $1, $2, $3, $4, $5, 'intake') RETURNING id`,
+      [tug10File.fileId, tug10File.webViewLink || null, docFolderId, catatan, actor.id],
+    );
+    dokumenId = (docRes.rows[0] as { id: number }).id;
+    // Kabari gudang/master: ada TUG.10 masuk yang belum dilangkapi.
+    await client.query(
+      `INSERT INTO retur_notifikasi (user_id, dokumen_id, message)
+       SELECT u.id, $1, $2
+       FROM users u
+       WHERE (u.role = 'master' OR u.menu_access @> '["retur:gudang"]'::jsonb)
+         AND u.id <> $3`,
+      [dokumenId, `TUG.10 "${catatan}" diterima dari ${actor.username} — isian formulir retur belum diisi.`, actor.id],
+    );
+    await client.query("COMMIT");
+  } catch (err: unknown) {
+    await client.query("ROLLBACK");
+    logger.error({ err }, "Retur intake: simpan dokumen gagal");
+    res.status(500).json({ error: "Gagal menyimpan dokumen intake" });
+    return;
+  } finally {
+    client.release();
+  }
+
+  logger.info({ docId: dokumenId, actor: actor.username }, "Retur: dokumen intake dibuat");
+  const detail = await buildReturDetail(dokumenId);
+  res.status(201).json(detail);
+});
+
 // ─── POST /api/retur — buat dokumen retur (pengawas selesai ceklist) ────────────
 interface ValidUnit {
   label: string;
@@ -906,13 +1008,36 @@ const formatFolderStamp = (d: Date): string =>
 router.post("/retur", async (req, res): Promise<void> => {
   const actor = await requireReturUser(req, res);
   if (!actor) return;
+  await submitReturContent(req, res, actor, null);
+});
 
+// ─── PUT /api/retur/:id/lengkapi — lengkapi dokumen intake ──────────────────────
+// Payload identik dengan POST /retur (materials + units + form). Foto TUG.10 TIDAK
+// dikirim ulang (foto intake dipertahankan). Hanya pemilik dokumen atau master.
+router.put("/retur/:id/lengkapi", async (req, res): Promise<void> => {
+  const actor = await requireReturUser(req, res);
+  if (!actor) return;
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) { res.status(400).json({ error: "ID tidak valid" }); return; }
+  const docRes = await pool.query("SELECT id, status, pengawas_id FROM retur_dokumen WHERE id = $1", [id]);
+  if (docRes.rows.length === 0) { res.status(404).json({ error: "Dokumen retur tidak ditemukan" }); return; }
+  const dRow = docRes.rows[0] as { id: number; status: string; pengawas_id: number };
+  if (dRow.status !== "intake") { res.status(400).json({ error: "Dokumen tidak berstatus intake — proses lengkapi hanya untuk dokumen intake" }); return; }
+  if (actor.role !== "master" && dRow.pengawas_id !== actor.id) { res.status(403).json({ error: "Hanya pembuat dokumen atau master yang dapat melengkapi dokumen" }); return; }
+  await submitReturContent(req, res, actor, dRow.id);
+});
+
+// Validasi isi + upload Drive + simpan — dipakai create normil dan lengkapi.
+// existingDocId = null → dokumen baru; angka → melengkapi dokumen intake
+// (tidak membuat dokumen/foto/folder dokumen baru; status intake → checked_supervisor).
+async function submitReturContent(req: Request, res: Response, actor: ReturActor, existingDocId: number | null): Promise<void> {
   const body = bodyObject(req);
   const tug10Photo = body.tug10Photo;
+  const tug10PhotoStr = isImageDataUrl(tug10Photo) ? tug10Photo : "";
   const catatan = body.catatan;
   const lampiranRaw = body.lampiran;
 
-  if (!isImageDataUrl(tug10Photo)) { res.status(400).json({ error: "Foto TUG10 wajib diunggah (format image)" }); return; }
+  if (!tug10PhotoStr && existingDocId === null) { res.status(400).json({ error: "Foto TUG10 wajib diunggah (format image)" }); return; }
   if (typeof catatan !== "string" || !catatan.trim()) { res.status(400).json({ error: "Nomor Pengembalian (TUG 10) wajib diisi" }); return; }
 
   // Dua bentuk payload: multi-material { materials: [{materialId, units, jumlahUnit?}] }
@@ -1073,12 +1198,24 @@ router.post("/retur", async (req, res): Promise<void> => {
   let unitFiles: (DriveFile | null)[][][] = [];  // [group][unit][item]
   let unitFolderIds: string[][] = [];            // [group][unit]
   try {
-    const root = await ensureReturFolder();
-    const docFolderName = groups.length === 1
-      ? `RETUR-${formatFolderStamp(new Date())}-${sanitizeFolderName(materialNames[0])}`
-      : `RETUR-${formatFolderStamp(new Date())}-${sanitizeFolderName(materialNames[0])}+${groups.length}Material`;
-    docFolderId = await ensureChildFolder(docFolderName, root);
-    tug10File = await uploadReturDataUrl(tug10Photo, `TUG10.${extFromDataUrl(tug10Photo)}`, docFolderId);
+    if (existingDocId === null) {
+      const root = await ensureReturFolder();
+      const docFolderName = groups.length === 1
+        ? `RETUR-${formatFolderStamp(new Date())}-${sanitizeFolderName(materialNames[0])}`
+        : `RETUR-${formatFolderStamp(new Date())}-${sanitizeFolderName(materialNames[0])}+${groups.length}Material`;
+      docFolderId = await ensureChildFolder(docFolderName, root);
+      tug10File = await uploadReturDataUrl(tug10PhotoStr, `TUG10.${extFromDataUrl(tug10PhotoStr)}`, docFolderId);
+    } else {
+      // Lengkapi: pakai folder dokumen & foto TUG.10 peninggalan intake — tidak upload ulang.
+      const ex = await pool.query(
+        "SELECT folder_file_id, tug10_file_id, tug10_link FROM retur_dokumen WHERE id = $1",
+        [existingDocId],
+      );
+      const exRow = ex.rows[0] as { folder_file_id: string | null; tug10_file_id: string | null; tug10_link: string | null };
+      if (!exRow.tug10_file_id) { res.status(409).json({ error: "Dokumen intake tidak memiliki foto TUG10" }); return; }
+      docFolderId = exRow.folder_file_id ?? (await ensureReturFolder());
+      tug10File = { fileId: exRow.tug10_file_id, webViewLink: exRow.tug10_link ?? "" };
+    }
     lampiranFiles = await Promise.all(lampiranInputs.map(async (lf, li) => {
       const ext = lf.dataUrl.startsWith("data:application/pdf") ? "pdf"
         : lf.dataUrl.startsWith("data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") ? "xlsx"
@@ -1141,22 +1278,39 @@ router.post("/retur", async (req, res): Promise<void> => {
   let dokumenId = 0;
   try {
     await client.query("BEGIN");
-    const docRes = await client.query(
-      `INSERT INTO retur_dokumen (material_id, tug10_file_id, tug10_link, folder_file_id, catatan, pengawas_id, jumlah_unit, lampiran)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb) RETURNING id`,
-      [
-        groups[0].materialId,
-        tug10File.fileId,
-        tug10File.webViewLink || null,
-        docFolderId,
-        typeof catatan === "string" && catatan.trim() ? catatan.trim() : null,
-        actor.id,
-        groups.length === 1 ? groups[0].jumlahUnit : null, // multi: jumlah_unit per material ada di junction
-        JSON.stringify(lampiranFiles),
-      ],
-    );
-    const docRow = docRes.rows[0] as { id: number }; // RETURNING id
-    dokumenId = docRow.id;
+    if (existingDocId === null) {
+      const docRes = await client.query(
+        `INSERT INTO retur_dokumen (material_id, tug10_file_id, tug10_link, folder_file_id, catatan, pengawas_id, jumlah_unit, lampiran)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb) RETURNING id`,
+        [
+          groups[0].materialId,
+          tug10File.fileId,
+          tug10File.webViewLink || null,
+          docFolderId,
+          typeof catatan === "string" && catatan.trim() ? catatan.trim() : null,
+          actor.id,
+          groups.length === 1 ? groups[0].jumlahUnit : null, // multi: jumlah_unit per material ada di junction
+          JSON.stringify(lampiranFiles),
+        ],
+      );
+      const docRow = docRes.rows[0] as { id: number }; // RETURNING id
+      dokumenId = docRow.id;
+    } else {
+      // Lengkapi: baris dokumen intake SUDAH ada — status bertransisi, bukan insert baru.
+      const upd = await client.query(
+        `UPDATE retur_dokumen
+            SET status = 'checked_supervisor', checked_at = NOW(), jumlah_unit = $1, lampiran = $2::jsonb
+          WHERE id = $3 AND status = 'intake'
+          RETURNING id`,
+        [groups.length === 1 ? groups[0].jumlahUnit : null, JSON.stringify(lampiranFiles), existingDocId],
+      );
+      if (upd.rows.length === 0) {
+        await client.query("ROLLBACK"); // race: status sudah berubah oleh proses lain
+        res.status(409).json({ error: "Dokumen tidak lagi berstatus intake — muat ulang halaman" });
+        return;
+      }
+      dokumenId = (upd.rows[0] as { id: number }).id;
+    }
 
     // Daftar material dokumen + jumlah_unit sampling per material.
     for (const g of groups) {
@@ -1209,8 +1363,8 @@ router.post("/retur", async (req, res): Promise<void> => {
   await pool.query("DELETE FROM retur_draft WHERE user_id = $1", [actor.id]);
 
   const detail = await buildReturDetail(dokumenId);
-  res.status(201).json(detail);
-});
+  res.status(existingDocId === null ? 201 : 200).json(detail);
+}
 
 // ─── Draft "Buat Retur" lintas perangkat ──────────────────────────────────────
 // FE menyimpan draft di IndexedDB (offline-first) dan menyinkronkan salinan ke sini
@@ -1315,7 +1469,7 @@ router.get("/retur", async (req, res): Promise<void> => {
   const statusRaw = req.query.status;
   const keputusanRawQ = req.query.keputusan;
   const q = typeof qRaw === "string" ? qRaw.trim() : "";
-  const statusF = statusRaw === "checked_supervisor" || statusRaw === "completed" ? statusRaw : "";
+  const statusF = statusRaw === "intake" || statusRaw === "checked_supervisor" || statusRaw === "completed" ? statusRaw : "";
   const keputusanF = keputusanRawQ === "layak_pakai" || keputusanRawQ === "usul_hapus" ? keputusanRawQ : "";
 
   const conds: string[] = [];
@@ -1324,7 +1478,8 @@ router.get("/retur", async (req, res): Promise<void> => {
   if (statusF) { args.push(statusF); conds.push(`d.status = $${args.length}`); }
   if (q) {
     args.push(`%${q}%`);
-    conds.push(`(m.name ILIKE $${args.length} OR m.code ILIKE $${args.length}
+    // q juga mencari nomor TUG.10 (catatan) — QR stiker menghasilkan nomor yang di-search di riwayat.
+    conds.push(`(m.name ILIKE $${args.length} OR m.code ILIKE $${args.length} OR d.catatan ILIKE $${args.length}
       OR EXISTS (SELECT 1 FROM retur_dokumen_material dq JOIN materials m3 ON m3.id = dq.material_id
                  WHERE dq.dokumen_id = d.id AND (m3.name ILIKE $${args.length} OR m3.code ILIKE $${args.length})))`);
   }
@@ -1341,9 +1496,9 @@ router.get("/retur", async (req, res): Promise<void> => {
              WHERE dm.dokumen_id = d.id) AS materials,
             (SELECT array_agg(DISTINCT u.keputusan) FROM retur_unit u
               WHERE u.dokumen_id = d.id AND u.keputusan IS NOT NULL) AS keputusan_values,
-            d.created_at, d.checked_at, d.completed_at
+            d.created_at, d.checked_at, d.completed_at, d.paraf_gudang
      FROM retur_dokumen d
-     JOIN materials m ON m.id = d.material_id
+     LEFT JOIN materials m ON m.id = d.material_id
      JOIN users p ON p.id = d.pengawas_id
      LEFT JOIN users g ON g.id = d.gudang_id
      ${conds.length ? `WHERE ${conds.join(" AND ")}` : ""}
@@ -1372,10 +1527,13 @@ router.get("/retur", async (req, res): Promise<void> => {
       unitCount: d.unit_count ?? 0,
       materials: Array.isArray(d.materials) && d.materials.length > 0
         ? (d.materials as { id: number; name: string; code: string | null; jumlahUnit: number | null; nomorInspeksi: string | null }[])
-        : [{ id: d.material_id, name: d.material_name, code: d.material_code ?? null, jumlahUnit: d.jumlah_unit ?? null, nomorInspeksi: d.nomor_inspeksi ?? null }],
+        : d.material_id == null
+          ? [] // dokumen intake: belum ada material
+          : [{ id: d.material_id, name: d.material_name ?? "", code: d.material_code ?? null, jumlahUnit: d.jumlah_unit ?? null, nomorInspeksi: d.nomor_inspeksi ?? null }],
       keputusan: Array.isArray(d.keputusan_values) ? (d.keputusan_values.length === 1 ? d.keputusan_values[0] : d.keputusan_values.length > 1 ? "campur" : null) : null,
       createdAt: new Date(d.created_at).toISOString(),
-      checkedAt: new Date(d.checked_at).toISOString(),
+      checkedAt: d.checked_at ? new Date(d.checked_at).toISOString() : null,
+      parafGudang: d.paraf_gudang ?? false,
       completedAt: d.completed_at ? new Date(d.completed_at).toISOString() : null,
     })),
   );
@@ -1527,6 +1685,23 @@ router.put("/retur/:id/tug10", async (req, res): Promise<void> => {
 
   logger.info({ docId: id, actor: actor.username, newFileId: up.fileId }, "Retur: TUG10 diunggah ulang");
   res.json({ ok: true, id, tug10FileId: up.fileId, tug10Link: up.webViewLink });
+});
+
+// ─── PUT /api/retur/:id/paraf — tandai/batalkan paraf petugas gudang ────────────
+// "TUG.10 sudah di-paraf" = ciri fisik material sudah diterima & dicek petugas.
+// Ini PENANDA (penghitung & penenang proses), bukan gerbang — alur tetap jalan tanpa ini.
+router.put("/retur/:id/paraf", async (req, res): Promise<void> => {
+  const actor = await requireGudang(req, res);
+  if (!actor) return;
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) { res.status(400).json({ error: "ID tidak valid" }); return; }
+  const on = bodyObject(req).on === true;
+  const upd = await pool.query(
+    "UPDATE retur_dokumen SET paraf_gudang = $1 WHERE id = $2 RETURNING id, paraf_gudang",
+    [on, id],
+  );
+  if (upd.rows.length === 0) { res.status(404).json({ error: "Dokumen retur tidak ditemukan" }); return; }
+  res.json({ ok: true, id, parafGudang: (upd.rows[0] as { paraf_gudang: boolean }).paraf_gudang });
 });
 
 // ─── GET /api/retur/:id — detail penuh (gudang ATAU pengawas pemilik) ───────────

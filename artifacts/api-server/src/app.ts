@@ -363,6 +363,16 @@ async function setupDatabase() {
     await pool.query(`
       ALTER TABLE retur_unit ADD COLUMN IF NOT EXISTS material_id INTEGER REFERENCES materials(id);
     `);
+    // Mode intake (proses dua tahap): dokumen intake baru berisi foto TUG.10 + nomor saja —
+    // material_id baru terisi saat "lengkapi". paraf_gudang = TUG.10 sudah diparaf petugas
+    // (ciri material secara fisik sudah diterima) — penghitung/penanda, bukan gerbang proses.
+    await pool.query(`
+      ALTER TABLE retur_dokumen ALTER COLUMN material_id DROP NOT NULL;
+      ALTER TABLE retur_dokumen ADD COLUMN IF NOT EXISTS paraf_gudang BOOLEAN NOT NULL DEFAULT FALSE;
+    `);
+    await pool.query(`
+      CREATE INDEX IF NOT EXISTS retur_dokumen_status_idx ON retur_dokumen (status);
+    `);
     await pool.query(`
       CREATE TABLE IF NOT EXISTS retur_dokumen_material (
         id SERIAL PRIMARY KEY,
