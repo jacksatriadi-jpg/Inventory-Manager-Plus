@@ -34,11 +34,11 @@ export interface ReturDocMaterial { id: number; name: string; code?: string | nu
 
 export interface ReturDokumen {
   id: number;
-  materialId: number;
-  materialName: string;
+  materialId: number | null; // null pada dokumen intake (belum ada material)
+  materialName: string | null;
   materialCode?: string | null; // kode material human-readable (mis. "MCB 3PH 16A") — untuk judul formulir fase
   materials?: ReturDocMaterial[]; // daftar material dokumen (multi-material)
-  status: "checked_supervisor" | "completed";
+  status: "intake" | "checked_supervisor" | "completed"; // intake = baru foto TUG.10+nomor, belum ada isian
   jumlahUnit: number | null; // mode sampling: total unit deklaratif; unit terisi = sampel
   lampiran: LampiranFile[]; // dokumen lampiran (hanya terisi utk material sampling)
   tug10FileId: string;
@@ -57,7 +57,8 @@ export interface ReturDokumen {
   unitCount: number;
   keputusan: Keputusan | "campur" | null; // ringkasan dokumen: nilai seragam semua unit, 'campur', atau null
   createdAt: string;
-  checkedAt: string;
+  checkedAt: string | null; // null pada dokumen intake
+  parafGudang?: boolean; // TUG.10 sudah di-paraf petugas gudang (ciri fisik diterima)
   completedAt: string | null;
 }
 
