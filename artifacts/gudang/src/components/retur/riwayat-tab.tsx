@@ -676,9 +676,10 @@ export function RiwayatTab() {
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-1">
-                      {/* Thumbnail proporsional: kotak seragam h-20 w-28 utk layout tabel,
-                          foto utuh tanpa crop/gepeng (object-contain). Klik = perbesar. */}
-                      <DriveImg fileId={d.tug10FileId} alt={`TUG10 #${d.id}`} className="h-20 w-28" imgClassName="h-20 w-28 bg-muted object-contain" />
+                      {/* Thumbnail proporsional TANPA letterbox: tinggi tetap h-20, lebar ikut
+                          rasio asli foto (w-auto). Foto TUG10 riil = portrait (960x1280) — kotak
+                          tetap + object-contain menyisakan padding abu → terlihat "mengecil". */}
+                      <DriveImg fileId={d.tug10FileId} alt={`TUG10 #${d.id}`} className="h-20 w-16" imgClassName="h-20 w-auto max-w-40 object-scale-down" />
                       {canReuploadTug10(d) && (
                         <Button
                           size="sm" variant="ghost" className="h-7 w-7 shrink-0"
@@ -834,7 +835,7 @@ export function RiwayatTab() {
           return tug10Id ? (
             <div className="rounded-md border p-3">
               <p className="mb-2 text-xs font-semibold text-muted-foreground">Foto TUG10</p>
-              <DriveImg fileId={tug10Id} alt={`TUG10 #${viewDoc?.id}`} className="h-40 w-full max-w-md" imgClassName="w-full max-h-96 object-contain" />
+              <DriveImg fileId={tug10Id} alt={`TUG10 #${viewDoc?.id}`} className="h-64 w-48" imgClassName="mx-auto block max-h-[70vh] w-auto max-w-full" />
             </div>
           ) : null;
         })()}
