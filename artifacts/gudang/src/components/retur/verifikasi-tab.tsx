@@ -35,6 +35,15 @@ const emptyForm: GudangItemForm = { hasil: "", catatan: "", foto: "" };
 
 interface ItemCfgEntry { options: string[] | null; tipeInput: "opsi" | "teks"; fotoWajib: boolean }
 
+// Data tabel materials terbalik: kolom name berisi kode numerik, code berisi nama deskriptif.
+// Helper menampilkan field yang berisi teks (nama material); fallback nilai apa adanya.
+// Hanya utk tampilan tab Verifikasi — tidak mengubah data di database.
+const matName = (m: { name?: string | null; code?: string | null }): string => {
+  if (m.code && !/^\d+$/.test(m.code)) return m.code;
+  if (m.name && !/^\d+$/.test(m.name)) return m.name;
+  return m.code ?? m.name ?? "-";
+};
+
 export function VerifikasiTab({ initialDok }: { initialDok?: number | null }) {
   const { toast } = useToast();
   const [docs, setDocs] = useState<ReturDokumen[]>([]);
@@ -124,7 +133,8 @@ export function VerifikasiTab({ initialDok }: { initialDok?: number | null }) {
           // Default: hasil + catatan salinan cek pengawas (tetap bisa diedit). Nilai hanya
           // disalin bila masih ada di opsi komponen (template berubah -> kosong).
           const pw = u.items.find((it) => it.stage === "pengawas" && it.itemLabel === l);
-          const teks = ((cfg[u.materialId ?? d.materialId] ?? {})[l]?.tipeInput ?? "opsi") === "teks";
+          const mid = u.materialId ?? d.materialId;
+          const teks = (((mid != null && cfg[mid]) || {})[l]?.tipeInput ?? "opsi") === "teks";
           // item input-form: salin nilai bebas pengawas (kecuali placeholder lama "ISI DI KOLOM CATATAN")
           const salinTeks = teks && pw && pw.hasil && !/^isi di kolom catatan$/i.test(pw.hasil);
           // opsi: SELALU salin hasil pengawas — nilai yang tak lagi ada di daftar opsi (template
@@ -269,7 +279,7 @@ export function VerifikasiTab({ initialDok }: { initialDok?: number | null }) {
             <Button variant="ghost" size="sm" onClick={() => { setDetail(null); setShowTug10(false); }}>
               <ArrowLeft className="h-4 w-4 mr-1" /> Kembali
             </Button>
-            <h3 className="text-lg font-bold">Retur #{detail.id} — {(detail.materials?.length ?? 0) > 1 ? (detail.materials as { name: string }[]).map((m) => m.name).join(" + ") : detail.materialName}</h3>
+            <h3 className="text-lg font-bold">Retur #{detail.id} — {(detail.materials?.length ?? 0) > 1 ? (detail.materials as { name: string; code?: string | null }[]).map((m) => matName(m)).join(" + ") : matName({ name: detail.materialName, code: detail.materialCode })}</h3>
             <Badge variant="secondary" className="capitalize">{detail.status === "checked_supervisor" ? "Menunggu verifikasi" : detail.status}</Badge>
             {detail.jumlahUnit && detail.jumlahUnit > detail.units.length && (
               <Badge className="bg-sky-100 text-sky-800">Sampling: {detail.units.length} unit contoh untuk {detail.jumlahUnit} unit</Badge>
@@ -307,9 +317,20 @@ export function VerifikasiTab({ initialDok }: { initialDok?: number | null }) {
           return (
             <Card key={u.id}>
               <CardHeader className="py-3 flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">
-                <CardTitle className="text-base">{(detail.materials?.length ?? 0) > 1 && u.materialName ? <span className="text-muted-foreground">{u.materialName} — </span> : null}</CardTitle>
+                <CardTitle className="text-base">{(detail.materials?.length ?? 0) > 1 && u.materialName ? <span className="text-muted-foreground">{matName({ name: u.materialName, code: u.materialCode })} — </span> : null}</CardTitle>
               </CardHeader>
               <CardContent>
+                {fd && (fd.fields?.left?.length || fd.fields?.right?.length) ? (
+                  <div className="mb-4 grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-1.5 rounded-md border border-border/60 p-3">
+                    <p className="col-span-full text-xs font-semibold text-muted-foreground mb-1">{fd.formCode} — data formulir inspeksi</p>
+                    {[...(fd.fields?.left ?? []), ...(fd.fields?.right ?? [])].map((f) => (
+                      <div key={f.key} className="text-sm flex gap-1.5">
+                        <span className="text-muted-foreground shrink-0">{f.label}:</span>
+                        <span className="font-medium">{u.formData?.[f.key] ? String(u.formData[f.key]) : "-"}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
                 <div className="flex flex-wrap items-center gap-2 mb-4">
                   <span className="text-xs font-medium">Keputusan unit (wajib pilih salah satu):</span>
                   {(["layak_pakai", "usul_hapus"] as const).map((k) => (
@@ -538,7 +559,7 @@ export function VerifikasiTab({ initialDok }: { initialDok?: number | null }) {
                 <TableRow key={d.id}>
                   <TableCell className="font-mono">{d.id}</TableCell>
                   <TableCell className="font-mono text-xs" title={d.catatan || undefined}>{d.catatan || "-"}</TableCell>
-                  <TableCell title={(d.materials ?? []).map((m) => m.name).join(", ")}>{(d.materials?.length ?? 0) > 1 ? `${d.materials![0].name} +${d.materials!.length - 1}` : d.materialName}</TableCell>
+                  <TableCell title={(d.materials ?? []).map((m) => matName(m)).join(", ")}>{(d.materials?.length ?? 0) > 1 ? `${matName(d.materials![0])} +${d.materials!.length - 1}` : matName({ name: d.materialName, code: d.materialCode })}</TableCell>
                   <TableCell>{d.pengawasName ?? "-"}</TableCell>
                   <TableCell>{d.unitCount}</TableCell>
                   <TableCell className="text-xs text-muted-foreground">{fmtTanggal(d.checkedAt)}</TableCell>

@@ -187,7 +187,7 @@ export function buildFormWorkbook(def: FormDefinition, detail: ReturDetail, defs
     let g = byKey.get(key);
     if (!g) {
       const rank = phase ? (phase.fasa >= 3 ? 0 : 1) : 2;
-      const prefix = phase ? `${phase.device} ${phase.fasa} PHASA` : (multi ? (unit.materialName ?? detail.materialName) : undefined);
+      const prefix = phase ? `${phase.device} ${phase.fasa} PHASA` : (multi ? (unit.materialName ?? detail.materialName ?? undefined) : undefined);
       g = { key, prefix, rank, units: [] };
       byKey.set(key, g);
       groups.push(g);
@@ -208,7 +208,7 @@ export function buildFormWorkbook(def: FormDefinition, detail: ReturDetail, defs
   groups.forEach((g, gi) => {
     const firstUnit = g.units[0];
     const d = (firstUnit.materialId != null && defsByMaterial?.[firstUnit.materialId]) || def;
-    const sheetRaw = g.prefix ? g.prefix : (g.units.length > 1 ? `${g.prefix ?? "Formulir"} ${gi + 1}` : (firstUnit.materialName ?? detail.materialName));
+    const sheetRaw = g.prefix ? g.prefix : (g.units.length > 1 ? `${g.prefix ?? "Formulir"} ${gi + 1}` : (firstUnit.materialName ?? detail.materialName ?? "Formulir"));
     const sheetName = uniqueName(sheetRaw);
     buildFormSheet(wb, d, detail, g.units, gi, g.prefix, sheetName);
   });
@@ -291,7 +291,7 @@ function buildFormSheet(wb: exceljsNs.Workbook, def: FormDefinition, detail: Ret
   ws.mergeCells(`A${r}:H${r}`); cell("A", printedTitle, { bold: true, align: { horizontal: "center" } }); r++;
   ws.mergeCells(`A${r}:H${r}`); cell("A", `NO: ${detail.id}`); r += 3;
 
-  const t = tanggalIndonesia(detail.checkedAt);
+  const t = tanggalIndonesia(detail.checkedAt ?? detail.createdAt);
   ws.mergeCells(`B${r}:H${r + 1}`);
   cell("B", `Pada hari ini ${t.hari} tanggal ${t.tanggal} bulan ${t.bulan} tahun ${t.tahun} telah diadakan inspeksi material retur ${def.intro} dengan data sebagai berikut:`, { align: { wrapText: true } });
   r += 3;
@@ -562,6 +562,6 @@ function displayValue(unit: ReturUnitDetail, key: string): string {
 }
 
 export function formFilename(detail: ReturDetail): string {
-  const mat = detail.materialName.replace(/[^a-zA-Z0-9]+/g, "-").slice(0, 30);
+  const mat = (detail.materialName ?? `Dok-${detail.id}`).replace(/[^a-zA-Z0-9]+/g, "-").slice(0, 30);
   return `Formulir-Inspeksi-Dok${detail.id}-${mat}.xlsx`;
 }

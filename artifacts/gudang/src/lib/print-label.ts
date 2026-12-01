@@ -223,3 +223,92 @@ export async function printBulkLabels(labels: LabelData[]): Promise<void> {
   const w = window.open("", "_blank", "width=700,height=500,menubar=no,toolbar=no");
   if (w) { w.document.open(); w.document.write(html); w.document.close(); }
 }
+
+// ─── Stiker QR TUG.10 (retur dua-tahap) ───────────────────────────────────
+// SATU halaman 60mm × 30mm (kertas & printer SAMA dengan LabelData di atas):
+// QR besar di kiri + kolom teks KECIL di kanan (No. TUG / Vendor / Tanggal).
+// Payload QR: "TUG10:<nomor>&TGL:<YYYY-MM-DD>" — nomor yang sama dipakai
+// untuk pencarian di tab Riwayat (filter q mencari kolom catatan).
+export interface TugStikerData {
+  /** Nomor TUG.10 mentah — isi QR sekaligus tercetak */
+  nomor: string;
+  /** Nama perusahaan vendor (pengawas pemilik dokumen); "-" bila kosong */
+  vendorName: string;
+  /** Tanggal tercetak, format dd/mm/yyyy (lokal) */
+  tanggal: string;
+  /** Tanggal ISO YYYY-MM-DD untuk payload QR */
+  tglIso: string;
+}
+
+function stikerCSS(forPreview: boolean): string {
+  const scale = forPreview ? 3.5 : 1;
+  const sp = (mm: number) => forPreview ? `${mm * scale}px` : `${mm}mm`;
+  const fs = (mm: number) => forPreview ? `${mm * scale}px` : `${mm * 2.835}pt`;
+  const page = forPreview ? `width:${60 * scale}px;height:${30 * scale}px;` : `width:60mm;height:30mm;`;
+  return `
+  @page { size: 60mm 30mm; margin: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: #fff; ${forPreview ? `width:${60 * scale}px;` : ""} }
+  .page {
+    ${page}
+    display: flex;
+    align-items: center;
+    gap: ${sp(1.5)};
+    padding: ${sp(1.8)};
+    overflow: hidden;
+    font-family: Arial, Helvetica, sans-serif;
+    background: #fff;
+  }
+  .qr-wrap { width: ${sp(25)}; height: ${sp(25)}; flex-shrink: 0; }
+  .qr-wrap img {
+    width: ${sp(25)} !important;
+    height: ${sp(25)} !important;
+    display: block;
+    image-rendering: pixelated;
+  }
+  .txt {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: ${sp(0.9)};
+    min-width: 0;
+  }
+  .t-lbl { font-size: ${fs(2.0)}; color: #555; }
+  .t-val { font-size: ${fs(2.6)}; font-weight: bold; color: #000; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .t-val-mono { font-family: "Courier New", monospace; }
+  .t-hint { margin-top: ${sp(0.6)}; font-size: ${fs(1.8)}; color: #666; }`;
+}
+
+/** Satu halaman: QR TUG.10 + teks kecil (No. TUG / Vendor / Tanggal). */
+export async function generateTugStikerHtml(data: TugStikerData, forPreview = false): Promise<string> {
+  const qrValue = `TUG10:${data.nomor}&TGL:${data.tglIso}`;
+  const qrUrl = await qrDataUrl(qrValue);
+  const line = (lbl: string, val: string, mono = false) =>
+    `<div><div class="t-lbl">${escHtml(lbl)}</div><div class="t-val${mono ? " t-val-mono" : ""}">${escHtml(val)}</div></div>`;
+  return `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8"/>
+<style>${stikerCSS(forPreview)}</style>
+</head>
+<body>
+<div class="page">
+  <div class="qr-wrap">${qrImgOrFallback(qrUrl, qrValue)}</div>
+  <div class="txt">
+    ${line("No. TUG", data.nomor, true)}
+    ${line("Vendor", data.vendorName || "-")}
+    ${line("Tanggal", data.tanggal)}
+    <div class="t-hint">Scan QR / cari nomor di menu Riwayat retur</div>
+  </div>
+</div>
+${forPreview ? "" : '<script>window.onload=function(){setTimeout(function(){window.print();window.close();},300);};</script>'}
+</body>
+</html>`;
+}
+
+/** Opens a popup and immediately prints the 1-page TUG.10 sticker (same SATO paper). */
+export async function printTugStiker(data: TugStikerData): Promise<void> {
+  const html = await generateTugStikerHtml(data, false);
+  const w = window.open("", "_blank", "width=640,height=480,menubar=no,toolbar=no");
+  if (w) { w.document.open(); w.document.write(html); w.document.close(); }
+}

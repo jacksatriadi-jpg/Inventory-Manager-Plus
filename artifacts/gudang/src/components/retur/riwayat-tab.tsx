@@ -5,6 +5,7 @@
 // Master dapat mengoreksi hasil verifikasi (PUT /api/retur/:id/verify-items) dan menghapus
 // dokumen (DELETE /api/retur/:id) — tombol aksi per baris + dialog konfirmasi hapus.
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useLocation, useSearch } from "wouter";
 import * as exceljsNs from "exceljs";
 // d.ts exceljs memakai named exports tetapi Vite pre-bundel build UMD-nya, jadi anggota
 // modul bisa berada di bawah `default`; bundel boundary ini diberi tipe sekali di sini.
@@ -30,9 +31,10 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import { useAuth } from "@/lib/auth";
-import { Ban, Camera, CheckCircle2, ClipboardList, Download, Eye, FileSpreadsheet, FileText, Loader2, Paperclip, Pencil, Printer, Search, Trash2 } from "lucide-react";
+import { Ban, Camera, CheckCircle2, ClipboardList, Download, Eye, FileSpreadsheet, FileText, Loader2, Paperclip, Pencil, Printer, QrCode, Search, Stamp, Trash2 } from "lucide-react";
 import { DriveImg } from "./drive-img";
 import { buildFormWorkbook, buildMultiFormWorkbook, formFilename, type FormWorkbookEntry } from "./form-xlsx";
+import { generateTugStikerHtml, printTugStiker } from "@/lib/print-label";
 import type { FormDefinition } from "./shared";
 import {
   hasilDisplay, ReturDetail, ReturDokumen, ReturTemplateItem,
@@ -46,6 +48,13 @@ interface DocFiles {
 }
 
 const fileExt = (contentType: string): "png" | "jpeg" => (contentType.includes("png") ? "png" : "jpeg");
+
+// Tanggal lokal utk stiker QR: dd/mm/yyyy tercetak + YYYY-MM-DD di payload QR.
+const tglLokal = (iso: string): { ddmmYYYY: string; isoDate: string } => {
+  const d = new Date(iso);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return { ddmmYYYY: `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}`, isoDate: `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` };
+};
 
 const bytesToBase64 = (bytes: ArrayBuffer): string => {
   const view = new Uint8Array(bytes);
@@ -94,10 +103,19 @@ export function RiwayatTab() {
   const [toInspeksi, setToInspeksi] = useState<ReturDokumen | null>(null);
   const [inspeksiValues, setInspeksiValues] = useState<Record<number, string>>({});
   const [savingInspeksi, setSavingInspeksi] = useState(false);
+  // Filter status utk alur dua-tahap: 'intake' = dokumen baru foto TUG.10 + nomor (belum dilengkapi).
+  // Default tetap seperti dulu (gudang = selesai; pengawas = semua miliknya — intake ikut tampil).
+  // Tautan /retur?tab=riwayat&status=intake (habis simpan intake di tab Buat) menyiapkan filter ini.
+  const locationQuery = useSearch();
+  const [, setLocation] = useLocation();
+  const [statusF, setStatusF] = useState<"" | "intake">(() =>
+    new URLSearchParams(locationQuery).get("status") === "intake" ? "intake" : "",
+  );
+  const [stikerDoc, setStikerDoc] = useState<ReturDokumen | null>(null);
 
   const openInspeksi = (d: ReturDokumen) => {
     // Inisialisasi nilai dari setiap material dokumen (fallback data lama tanpa junction rows).
-    const mats = d.materials ?? [{ id: d.materialId, name: d.materialName, jumlahUnit: null, nomorInspeksi: d.nomorInspeksi ?? null }];
+    const mats = d.materials ?? (d.materialId != null ? [{ id: d.materialId, name: d.materialName ?? "-", jumlahUnit: null, nomorInspeksi: d.nomorInspeksi ?? null }] : []);
     const vals: Record<number, string> = {};
     for (const m of mats) vals[m.id] = m.nomorInspeksi ?? "";
     setInspeksiValues(vals);
@@ -124,7 +142,7 @@ export function RiwayatTab() {
     if (!toInspeksi) return;
     setSavingInspeksi(true);
     try {
-      const mats = toInspeksi.materials ?? [{ id: toInspeksi.materialId, name: toInspeksi.materialName, jumlahUnit: null, nomorInspeksi: toInspeksi.nomorInspeksi ?? null }];
+      const mats = toInspeksi.materials ?? (toInspeksi.materialId != null ? [{ id: toInspeksi.materialId, name: toInspeksi.materialName ?? "-", jumlahUnit: null, nomorInspeksi: toInspeksi.nomorInspeksi ?? null }] : []);
       const payload = {
         materials: mats.map((m) => ({ materialId: m.id, nomorInspeksi: (inspeksiValues[m.id] ?? "").trim() })),
       };
@@ -138,9 +156,28 @@ export function RiwayatTab() {
     } finally { setSavingInspeksi(false); }
   };
 
+  // Toggle "TUG.10 sudah diparaf petugas gudang" — penanda material sudah dicek & difoto,
+  // dan pengawas vendor diminta segera melengkapi isian form retur.
+  const toggleParaf = async (d: ReturDokumen) => {
+    try {
+      const r = await returApi<{ ok: boolean; parafGudang: boolean }>(`/${d.id}/paraf`, {
+        method: "PUT",
+        body: JSON.stringify({ on: !d.parafGudang }),
+      });
+      setDocs((prev) => prev.map((x) => (x.id === d.id ? { ...x, parafGudang: r.parafGudang } : x)));
+      toast({
+        title: r.parafGudang ? `TUG.10 dokumen #${d.id} ditandai DIPARAF` : `Tanda paraf dokumen #${d.id} dihapus`,
+        description: r.parafGudang ? "Notifikasi terkirim ke pengawas: mohon lengkapi isian form." : undefined,
+      });
+    } catch (e) {
+      toast({ title: "Gagal mengubah status paraf", description: (e as Error).message, variant: "destructive" });
+    }
+  };
+
   const loadDocs = useCallback(() => {
     const params = new URLSearchParams();
-    if (gudangView) params.set("status", "completed");
+    if (statusF === "intake") params.set("status", "intake");
+    else if (gudangView) params.set("status", "completed");
     if (q.trim()) params.set("q", q.trim());
     if (keputusanF !== "semua") params.set("keputusan", keputusanF);
     returApi<ReturDokumen[]>(`?${params.toString()}`)
@@ -155,7 +192,7 @@ export function RiwayatTab() {
         toast({ title: "Gagal memuat riwayat", description: (e as Error).message, variant: "destructive" });
       })
       .finally(() => setLoading(false));
-  }, [q, keputusanF, gudangView, toast]);
+  }, [q, keputusanF, gudangView, statusF, toast]);
 
   useEffect(() => {
     const t = setTimeout(loadDocs, 300);
@@ -285,7 +322,7 @@ export function RiwayatTab() {
         r += 2;
         const info: [string, string][] = [
           ["Tanggal", fmtTanggal(detail.createdAt)],
-          ["Material", (detail.materials?.length ?? 0) > 1 ? (detail.materials as { name: string }[]).map((m) => m.name).join(", ") : detail.materialName],
+          ["Material", (detail.materials?.length ?? 0) > 1 ? (detail.materials as { name: string }[]).map((m) => m.name).join(", ") : (detail.materialName ?? "-")],
           ["Pengawas", detail.pengawasName ?? "-"],
           ["Gudang", detail.gudangName ?? "-"],
           ["Status", "Selesai diverifikasi"],
@@ -393,7 +430,7 @@ export function RiwayatTab() {
         doc.setFontSize(9); doc.setFont("helvetica", "normal");
         const info: [string, string][] = [
           ["Tanggal", fmtTanggal(detail.createdAt)],
-          ["Material", (detail.materials?.length ?? 0) > 1 ? (detail.materials as { name: string }[]).map((m) => m.name).join(", ") : detail.materialName],
+          ["Material", (detail.materials?.length ?? 0) > 1 ? (detail.materials as { name: string }[]).map((m) => m.name).join(", ") : (detail.materialName ?? "-")],
           ["Status", "Selesai diverifikasi"],
           ...(detail.materials ?? []).map((m) => [`Nomor Inspeksi — ${m.name}`, m.nomorInspeksi ?? "(belum diisi)"] as [string, string]),
           ["Pengawas", detail.pengawasName ?? "-"],
@@ -517,7 +554,7 @@ export function RiwayatTab() {
       for (const id of ids) {
         const detail = await returApi<ReturDetail>(`/${id}`);
         // Multi-material: ambil definisi formulir tiap material yang punya unit di dokumen ini.
-        const matIds = Array.from(new Set(detail.units.map((u) => u.materialId ?? detail.materialId)));
+        const matIds = Array.from(new Set(detail.units.map((u) => u.materialId ?? detail.materialId).filter((x): x is number => x != null)));
         const defsByMaterial: Record<number, FormDefinition> = {};
         for (const mid of matIds) {
           try {
@@ -526,7 +563,7 @@ export function RiwayatTab() {
           } catch { /* material tanpa assignment formulir */ }
         }
         const def = matIds.map((m) => defsByMaterial[m]).find((x) => x) ?? null;
-        if (!def) { skipped.push(`#${id} (${detail.materials?.map((m) => m.name).join(", ") ?? detail.materialName})`); continue; }
+        if (!def) { skipped.push(`#${id} (${detail.materials?.map((m) => m.name).join(", ") ?? (detail.materialName ?? "-")})`); continue; }
         entries.push({ def, detail, defsByMaterial });
       }
       if (entries.length === 1) {
@@ -587,10 +624,10 @@ export function RiwayatTab() {
         <div className="flex flex-wrap items-center gap-2 mb-4">
           <div className="relative">
             <Search className="h-4 w-4 absolute left-2.5 top-2.5 text-muted-foreground pointer-events-none" />
-            <Input className="h-8 w-64 pl-8 text-sm" placeholder="Cari nama / kode material..." value={q} onChange={(e) => setQ(e.target.value)} />
+            <Input className="h-8 w-64 pl-8 text-sm" placeholder="Cari material / nomor TUG..." value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           {gudangView && (
-            <Select value={keputusanF} onValueChange={(v) => setKeputusanF(v as "semua" | Keputusan)}>
+            <Select value={keputusanF} onValueChange={(v) => setKeputusanF(v as "semua" | Keputusan)} >
               <SelectTrigger className="h-8 w-64 text-sm"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="semua">Semua keputusan</SelectItem>
@@ -599,8 +636,15 @@ export function RiwayatTab() {
               </SelectContent>
             </Select>
           )}
-          {(q.trim() !== "" || keputusanF !== "semua") && (
-            <Button size="sm" variant="ghost" onClick={() => { setQ(""); setKeputusanF("semua"); }}>Reset filter</Button>
+          <Select value={statusF || "all"} onValueChange={(v) => setStatusF(v === "intake" ? "intake" : "")}>
+            <SelectTrigger className="h-8 w-52 text-sm"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{gudangView ? "Semua dokumen selesai" : "Semua dokumen saya"}</SelectItem>
+              <SelectItem value="intake">Intake — belum lengkap</SelectItem>
+            </SelectContent>
+          </Select>
+          {(q.trim() !== "" || keputusanF !== "semua" || statusF !== "") && (
+            <Button size="sm" variant="ghost" onClick={() => { setQ(""); setKeputusanF("semua"); setStatusF(""); }}>Reset filter</Button>
           )}
         </div>
         {listError && docs.length > 0 && (
@@ -615,7 +659,7 @@ export function RiwayatTab() {
               <button className="underline" onClick={loadDocs}>Coba lagi</button>
             </p>
           ) : (
-            <p className="text-sm text-muted-foreground">{q.trim() !== "" || keputusanF !== "semua" ? "Tidak ada dokumen yang cocok dengan filter." : gudangView ? "Belum ada dokumen retur yang selesai diverifikasi." : 'Belum ada dokumen retur. Buat dokumen pada tab "Buat Retur" — setelah tersimpan, formulir inspeksi bisa dicetak di sini.'}</p>
+            <p className="text-sm text-muted-foreground">{q.trim() !== "" || keputusanF !== "semua" || statusF !== "" ? "Tidak ada dokumen yang cocok dengan filter." : gudangView ? "Belum ada dokumen retur yang selesai diverifikasi." : 'Belum ada dokumen retur. Buat dokumen pada tab "Buat Retur" — setelah tersimpan, formulir inspeksi bisa dicetak di sini.'}</p>
           )
         ) : (
           <Table>
@@ -643,8 +687,18 @@ export function RiwayatTab() {
                     <Checkbox checked={selected.has(d.id)} onCheckedChange={() => toggle(d.id)} aria-label={`Pilih dokumen ${d.id}`} />
                   </TableCell>
                   <TableCell className="font-mono">{d.id}</TableCell>
-                  <TableCell className="font-mono text-xs" title={d.catatan || undefined}>{d.catatan || "-"}</TableCell>
-                  <TableCell title={(d.materials ?? []).map((m) => m.name).join(", ")}>{(d.materials?.length ?? 0) > 1 ? `${d.materials![0].name} +${d.materials!.length - 1}` : d.materialName}</TableCell>
+                  <TableCell className="font-mono text-xs" title={d.catatan || undefined}>
+                    {d.catatan || "-"}
+                    {d.status === "intake" && (isMaster || d.pengawasId === user?.id) && (
+                      <div>
+                        <Button size="sm" className="mt-1 h-7 gap-1 text-xs" onClick={() => setLocation(`/retur?tab=buat&dok=${d.id}`)}
+                          title="Isi material, unit, dan hasil ceklist untuk dokumen intake ini">
+                          <Pencil className="h-3.5 w-3.5" /> Lengkapi Dokumen
+                        </Button>
+                      </div>
+                    )}
+                  </TableCell>
+                  <TableCell title={(d.materials ?? []).map((m) => m.name).join(", ")}>{(d.materials?.length ?? 0) > 1 ? `${d.materials![0].name} +${d.materials!.length - 1}` : (d.materialName || <span className="text-xs text-muted-foreground">— belum ada material —</span>)}</TableCell>
                   <TableCell>{d.pengawasName ?? "-"}</TableCell>
                   <TableCell>{d.gudangName ?? "-"}</TableCell>
                   <TableCell>
@@ -658,13 +712,20 @@ export function RiwayatTab() {
                     )}
                   </TableCell>
                   <TableCell>
-                    {!gudangView
-                      ? (d.status === "completed"
-                        ? <Badge className="bg-emerald-100 text-emerald-800">Selesai diverifikasi</Badge>
-                        : <Badge className="bg-amber-100 text-amber-800">Menunggu verifikasi gudang</Badge>)
-                      : d.keputusan
-                        ? <Badge className={KEPUTUSAN_BADGE[d.keputusan]}>{KEPUTUSAN_LABEL[d.keputusan]}</Badge>
-                        : <span className="text-xs text-muted-foreground">-</span>}
+                    {d.status === "intake"
+                      ? <Badge className="bg-amber-100 text-amber-800" title="Baru foto TUG.10 + nomor — isian form belum diisi">Intake — belum lengkap</Badge>
+                      : !gudangView
+                        ? (d.status === "completed"
+                          ? <Badge className="bg-emerald-100 text-emerald-800">Selesai diverifikasi</Badge>
+                          : <Badge className="bg-amber-100 text-amber-800">Menunggu verifikasi gudang</Badge>)
+                        : d.keputusan
+                          ? <Badge className={KEPUTUSAN_BADGE[d.keputusan]}>{KEPUTUSAN_LABEL[d.keputusan]}</Badge>
+                          : <span className="text-xs text-muted-foreground">-</span>}
+                    {d.parafGudang && (
+                      <div>
+                        <Badge className="mt-1 bg-emerald-600 text-white hover:bg-emerald-600 border-0" title="TUG.10 sudah diparaf petugas gudang — material sudah dicek dan difoto">TUG DIPARAF</Badge>
+                      </div>
+                    )}
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
                     {fmtTanggal(d.completedAt)}
@@ -701,6 +762,24 @@ export function RiwayatTab() {
                       >
                         <Eye className="h-3.5 w-3.5" />
                       </Button>
+                      <Button
+                        size="sm" variant="ghost" className="h-7 w-7 shrink-0" disabled={!d.catatan}
+                        onClick={() => setStikerDoc(d)}
+                        aria-label={`Cetak stiker QR dokumen ${d.id}`}
+                        title="Cetak stiker QR TUG.10 (60×30 mm — printer SATO)"
+                      >
+                        <QrCode className="h-3.5 w-3.5" />
+                      </Button>
+                      {canDelete && (
+                        <Button
+                          size="sm" variant={d.parafGudang ? "secondary" : "ghost"} className="h-7 w-7 shrink-0"
+                          onClick={() => void toggleParaf(d)}
+                          aria-label={`Paraf TUG.10 dokumen ${d.id}`}
+                          title={d.parafGudang ? "Hapus tanda paraf TUG.10" : "Tandai TUG.10 sudah diparaf petugas gudang (material sudah dicek & difoto)"}
+                        >
+                          <Stamp className={`h-3.5 w-3.5 ${d.parafGudang ? "text-emerald-600" : ""}`} />
+                        </Button>
+                      )}
                     </div>
                   </TableCell>
                   {canDelete && (
@@ -858,7 +937,76 @@ export function RiwayatTab() {
         )}
       </DialogContent>
     </Dialog>
+    <TugStikerDialog doc={stikerDoc} onClose={() => setStikerDoc(null)} />
     </>
+  );
+}
+
+// ─── Dialog cetak stiker QR TUG.10 (60×30 mm — kertas & printer SATO sama dgn Label Sato) ─
+// QR = "TUG10:<nomor>&TGL:<YYYY-MM-DD>"; nomor juga bisa dicari via kolom pencarian Riwayat.
+function TugStikerDialog({ doc, onClose }: { doc: ReturDokumen | null; onClose: () => void }) {
+  const { toast } = useToast();
+  const [html, setHtml] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const stikerData = (d: ReturDokumen) => {
+    const t = tglLokal(d.createdAt);
+    return { nomor: d.catatan ?? "", vendorName: d.pengawasCompany ?? "-", tanggal: t.ddmmYYYY, tglIso: t.isoDate };
+  };
+
+  useEffect(() => {
+    if (!doc || !doc.catatan) { setHtml(null); return; }
+    let alive = true;
+    setBusy(true);
+    void generateTugStikerHtml(stikerData(doc), true)
+      .then((h) => { if (alive) setHtml(h); })
+      .finally(() => { if (alive) setBusy(false); });
+    return () => { alive = false; };
+  }, [doc]);
+
+  const cetak = async () => {
+    if (!doc?.catatan) return;
+    try {
+      await printTugStiker(stikerData(doc));
+      toast({ title: "Dialog cetak stiker dibuka", description: "Pilih printer SATO CL4NX — kertas 60×30 mm, satu stiker per dokumen." });
+    } catch (e) {
+      toast({ title: "Gagal membuka dialog cetak", description: (e as Error).message, variant: "destructive" });
+    }
+  };
+
+  return (
+    <Dialog open={doc !== null} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle className="text-sm">Stiker QR TUG.10 — Dokumen #{doc?.id}</DialogTitle>
+          <DialogDescription>
+            Tempel di material setelah dicetak. Scan QR menampilkan nomor TUG; nomor yang sama bisa
+            dicari lewat kolom pencarian tab ini.
+          </DialogDescription>
+        </DialogHeader>
+        {!doc?.catatan ? (
+          <p className="text-sm text-muted-foreground">Dokumen ini belum punya nomor TUG.10 — cetak stiker tersedia setelah nomor diisi.</p>
+        ) : (
+          <>
+            <div className="flex flex-col items-center gap-2">
+              {busy || !html ? (
+                <div className="flex items-center justify-center h-[130px]"><Loader2 className="h-5 w-5 animate-spin" /></div>
+              ) : (
+                // Pratinjau skala 3.5× (halaman 210×105 px) — hasil cetak asli 60×30 mm.
+                <iframe title="Pratinjau stiker QR" srcDoc={html} className="border rounded bg-white" width={220} height={115} />
+              )}
+              <p className="font-mono text-xs break-all text-center">{doc.catatan}</p>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={onClose}>Tutup</Button>
+              <Button onClick={() => void cetak()} disabled={busy}>
+                <Printer className="h-4 w-4 mr-2" /> Cetak Stiker
+              </Button>
+            </DialogFooter>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
 
