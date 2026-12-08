@@ -317,7 +317,6 @@ export function BuatTab({ editDokId = null }: { editDokId?: number | null } = {}
   };
 
   const addGroup = () => {
-    if (groups.length >= 10) { toast({ title: "Maksimal 10 material per dokumen", variant: "destructive" }); return; }
     setGroups((prev) => [...prev, emptyGroup()]);
   };
 

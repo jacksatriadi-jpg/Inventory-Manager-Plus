@@ -1045,7 +1045,7 @@ async function submitReturContent(req: Request, res: Response, actor: ReturActor
   const groupsRaw = Array.isArray(body.materials)
     ? (body.materials as unknown[])
     : [{ materialId: body.materialId, units: body.units, jumlahUnit: body.jumlahUnit }];
-  if (groupsRaw.length === 0 || groupsRaw.length > 10) { res.status(400).json({ error: "Jumlah material dalam satu dokumen harus 1-10" }); return; }
+  if (groupsRaw.length === 0) { res.status(400).json({ error: "Minimal satu material dalam satu dokumen" }); return; }
 
   interface GroupValid { materialId: number; materialName: string; sampling: boolean; jumlahUnit: number | null; units: ValidUnit[] }
   const groups: GroupValid[] = [];
