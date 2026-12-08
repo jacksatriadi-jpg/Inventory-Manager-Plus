@@ -152,6 +152,7 @@ interface ValidItem {
   catatan: string | null;
   foto: string;
   fotoIkutPengawas?: boolean; // stage gudang: memakai ulang foto pengawas (tanpa upload duplikat)
+  fotoIkutLama?: boolean; // koreksi pengawas: memakai ulang foto pengawas lama dari dokumen yang sama
 }
 
 type ItemsResult = { ok: true; items: ValidItem[] } | { ok: false; error: string };
@@ -231,7 +232,10 @@ function validateCekItems(itemsRaw: unknown, cfg: Map<string, ItemCfg>, stage: "
     // Stage gudang boleh memakai ulang foto pengawas (slot terisi tanpa upload duplikat) —
     // tetap valid selama pengawas memang memfoto item ini pada unit yang sama (cek di caller).
     const fotoIkutPengawas = stage === "gudang" && !foto && it.fotoIkutPengawas === true;
-    if (!foto && !fotoIkutPengawas && (stage === "pengawas" ? c.fotoWajibPengawas : c.fotoWajibGudang)) {
+    // Koreksi dokumen: foto pengawas lama dipakai ulang bila item tidak mengirim foto baru
+    // (FE tidak memiliki bytes foto Drive — server yang mengisi kembali dari baris lama).
+    const fotoIkutLama = stage === "pengawas" && !foto && it.fotoIkutLama === true;
+    if (!foto && !fotoIkutPengawas && !fotoIkutLama && (stage === "pengawas" ? c.fotoWajibPengawas : c.fotoWajibGudang)) {
       return { ok: false, error: `Foto wajib untuk item "${label}" (format image)` };
     }
     items.push({
@@ -240,6 +244,7 @@ function validateCekItems(itemsRaw: unknown, cfg: Map<string, ItemCfg>, stage: "
       catatan: typeof it.catatan === "string" && it.catatan.trim() ? it.catatan.trim() : null,
       foto,
       ...(fotoIkutPengawas ? { fotoIkutPengawas: true } : {}),
+      ...(fotoIkutLama ? { fotoIkutLama: true } : {}),
     });
   }
   return { ok: true, items };
@@ -1022,15 +1027,15 @@ router.put("/retur/:id/lengkapi", async (req, res): Promise<void> => {
   const docRes = await pool.query("SELECT id, status, pengawas_id FROM retur_dokumen WHERE id = $1", [id]);
   if (docRes.rows.length === 0) { res.status(404).json({ error: "Dokumen retur tidak ditemukan" }); return; }
   const dRow = docRes.rows[0] as { id: number; status: string; pengawas_id: number };
-  if (dRow.status !== "intake") { res.status(400).json({ error: "Dokumen tidak berstatus intake — proses lengkapi hanya untuk dokumen intake" }); return; }
+  if (dRow.status !== "intake" && dRow.status !== "checked_supervisor") { res.status(400).json({ error: "Dokumen tidak dapat diubah — hanya dokumen intake atau yang belum diverifikasi gudang" }); return; }
   if (actor.role !== "master" && dRow.pengawas_id !== actor.id) { res.status(403).json({ error: "Hanya pembuat dokumen atau master yang dapat melengkapi dokumen" }); return; }
-  await submitReturContent(req, res, actor, dRow.id);
+  await submitReturContent(req, res, actor, dRow.id, dRow.status === "checked_supervisor");
 });
 
 // Validasi isi + upload Drive + simpan — dipakai create normil dan lengkapi.
 // existingDocId = null → dokumen baru; angka → melengkapi dokumen intake
 // (tidak membuat dokumen/foto/folder dokumen baru; status intake → checked_supervisor).
-async function submitReturContent(req: Request, res: Response, actor: ReturActor, existingDocId: number | null): Promise<void> {
+async function submitReturContent(req: Request, res: Response, actor: ReturActor, existingDocId: number | null, isRevision = false): Promise<void> {
   const body = bodyObject(req);
   const tug10Photo = body.tug10Photo;
   const tug10PhotoStr = isImageDataUrl(tug10Photo) ? tug10Photo : "";
@@ -1050,6 +1055,20 @@ async function submitReturContent(req: Request, res: Response, actor: ReturActor
   interface GroupValid { materialId: number; materialName: string; sampling: boolean; jumlahUnit: number | null; units: ValidUnit[] }
   const groups: GroupValid[] = [];
   const seenMat = new Set<number>();
+  // Koreksi (existingDocId != null): peta foto pengawas lama per unit+item. FE koreksi
+  // tidak punya bytes foto Drive, jadi item tanpa foto baru memakai ulang foto lama.
+  const reuseFotoLama = new Map<string, { fileId: string; link: string | null }>();
+  if (existingDocId !== null) {
+    const oldPw = await pool.query(
+      `SELECT u.label AS unit_label, i.item_label, i.foto_file_id, i.foto_link
+       FROM retur_item_cek i JOIN retur_unit u ON u.id = i.unit_id
+       WHERE u.dokumen_id = $1 AND i.stage = 'pengawas' AND i.foto_file_id IS NOT NULL`,
+      [existingDocId],
+    );
+    for (const r of oldPw.rows as { unit_label: string; item_label: string; foto_file_id: string; foto_link: string | null }[]) {
+      reuseFotoLama.set(`${r.unit_label} ${r.item_label}`, { fileId: r.foto_file_id, link: r.foto_link });
+    }
+  }
   for (let gi = 0; gi < groupsRaw.length; gi++) {
     if (!groupsRaw[gi] || typeof groupsRaw[gi] !== "object") { res.status(400).json({ error: `Material ${gi + 1} tidak valid` }); return; }
     const g = groupsRaw[gi] as Record<string, unknown>;
@@ -1130,6 +1149,15 @@ async function submitReturContent(req: Request, res: Response, actor: ReturActor
       if (!entry || typeof entry !== "object") { res.status(400).json({ error: `Unit ${i + 1} tidak valid` }); return; }
       const u = entry as Record<string, unknown>; // fields parsed via typeof guards below
       const label = typeof u.label === "string" && u.label.trim() ? u.label.trim() : `Unit ${i + 1}`;
+      // Koreksi: tandai item tanpa foto baru yang punya foto lama pada unit+item yang sama.
+      if (existingDocId !== null) {
+        const ul = typeof u.label === "string" && u.label.trim() ? u.label.trim() : "";
+        for (const itRaw of (Array.isArray(u.items) ? (u.items as Record<string, unknown>[]) : [])) {
+          if (!itRaw || typeof itRaw !== "object" || itRaw.foto) continue;
+          const lab = typeof itRaw.label === "string" ? itRaw.label.trim() : "";
+          if (lab && reuseFotoLama.has(`${ul} ${lab}`)) itRaw.fotoIkutLama = true;
+        }
+      }
       const v = validateCekItems(u.items, cfg, "pengawas");
       if (!v.ok) { res.status(400).json({ error: `Material "${materialName}" unit "${label}": ${v.error}` }); return; }
       // Server WAJIBKAN seluruh item template terisi — dulu items [] lolos begitu saja.
@@ -1216,6 +1244,12 @@ async function submitReturContent(req: Request, res: Response, actor: ReturActor
       docFolderId = exRow.folder_file_id ?? (await ensureReturFolder());
       tug10File = { fileId: exRow.tug10_file_id, webViewLink: exRow.tug10_link ?? "" };
     }
+    if (lampiranInputs.length === 0 && existingDocId !== null) {
+      // Koreksi tanpa lampiran baru: pertahankan lampiran yang sudah ada di dokumen.
+      const exl = await pool.query("SELECT lampiran FROM retur_dokumen WHERE id = $1", [existingDocId]);
+      const exLamp = exl.rows[0]?.lampiran;
+      lampiranFiles = Array.isArray(exLamp) ? (exLamp as LampiranFile[]) : [];
+    }
     lampiranFiles = await Promise.all(lampiranInputs.map(async (lf, li) => {
       const ext = lf.dataUrl.startsWith("data:application/pdf") ? "pdf"
         : lf.dataUrl.startsWith("data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") ? "xlsx"
@@ -1300,13 +1334,13 @@ async function submitReturContent(req: Request, res: Response, actor: ReturActor
       const upd = await client.query(
         `UPDATE retur_dokumen
             SET status = 'checked_supervisor', checked_at = NOW(), jumlah_unit = $1, lampiran = $2::jsonb
-          WHERE id = $3 AND status = 'intake'
+          WHERE id = $3 AND status IN ('intake', 'checked_supervisor')
           RETURNING id`,
         [groups.length === 1 ? groups[0].jumlahUnit : null, JSON.stringify(lampiranFiles), existingDocId],
       );
       if (upd.rows.length === 0) {
         await client.query("ROLLBACK"); // race: status sudah berubah oleh proses lain
-        res.status(409).json({ error: "Dokumen tidak lagi berstatus intake — muat ulang halaman" });
+        res.status(409).json({ error: "Dokumen tidak dapat diubah lagi — muat ulang halaman" });
         return;
       }
       dokumenId = (upd.rows[0] as { id: number }).id;
@@ -1331,16 +1365,19 @@ async function submitReturContent(req: Request, res: Response, actor: ReturActor
         const unitId = unitRow.id;
         for (let ii = 0; ii < unit.items.length; ii++) {
           const it = unit.items[ii];
+          const f = unitFiles[gi][ui][ii] ?? (it.fotoIkutLama ? reuseFotoLama.get(`${unit.label} ${it.label}`) : undefined);
           await client.query(
             `INSERT INTO retur_item_cek (unit_id, stage, item_label, hasil, catatan, foto_file_id, foto_link)
              VALUES ($1, 'pengawas', $2, $3, $4, $5, $6)`,
-            [unitId, it.label, it.hasil, it.catatan, unitFiles[gi][ui][ii]?.fileId ?? null, unitFiles[gi][ui][ii]?.webViewLink ?? null],
+            [unitId, it.label, it.hasil, it.catatan, f?.fileId ?? null, (f as { webViewLink?: string } | undefined)?.webViewLink ?? f?.link ?? null],
           );
         }
       }
     }
 
-    const message = `Retur ${materialNames.join(", ")} (${totalUnits} unit) oleh ${actor.username} selesai diceklist — menunggu verifikasi gudang.`;
+    const message = isRevision
+      ? `Revisi Retur ${materialNames.join(", ")} (${totalUnits} unit) oleh ${actor.username} — menunggu verifikasi gudang.`
+      : `Retur ${materialNames.join(", ")} (${totalUnits} unit) oleh ${actor.username} selesai diceklist — menunggu verifikasi gudang.`;
     await client.query(
       `INSERT INTO retur_notifikasi (user_id, dokumen_id, message)
        SELECT u.id, $1, $2

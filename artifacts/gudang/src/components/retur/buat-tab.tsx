@@ -265,13 +265,34 @@ export function BuatTab({ editDokId = null }: { editDokId?: number | null } = {}
       try {
         const d = await returApi<ReturDetail>(`/${editDokId}`);
         if (cancelled) return;
-        if (d.status !== "intake") {
-          toast({ title: "Dokumen tidak berstatus intake", description: "Hanya dokumen intake yang dapat dilengkapi dari halaman ini.", variant: "destructive" });
+        if (d.status !== "intake" && d.status !== "checked_supervisor") {
+          toast({ title: "Dokumen tidak dapat diubah", description: "Hanya dokumen intake atau yang belum diverifikasi gudang yang dapat diubah dari halaman ini.", variant: "destructive" });
           setLocation("/retur?tab=riwayat");
           return;
         }
         setCatatan(d.catatan ?? "");
+        // Koreksi dokumen yang sudah diceklist: muat kembali material, unit, ceklist, dan
+        // data material lama. Foto item TIDAK dimuat (bytes ada di Drive) — saat simpan,
+        // server memakai ulang foto lama untuk item yang tidak diganti.
+        const restored: MatGroup[] = [];
+        for (const u of d.units) {
+          const mid = String(u.materialId ?? d.materialId ?? "");
+          if (!mid) continue;
+          let g = restored.find((x) => x.materialId === mid);
+          if (!g) {
+            const jm = (d.materials ?? []).find((m) => m.id === Number(mid))?.jumlahUnit;
+            g = { ...emptyGroup(), materialId: mid, units: [], jumlahUnit: jm != null ? String(jm) : "" };
+            restored.push(g);
+          }
+          g.units.push({
+            label: u.label,
+            formData: u.formData ?? {},
+            items: (u.items ?? []).filter((it) => it.stage === "pengawas").map((it) => ({ label: it.itemLabel, hasil: it.hasil, catatan: it.catatan ?? "", foto: "" })),
+          });
+        }
+        if (restored.length > 0) setGroups(restored);
         setEditDoc(d);
+        restored.forEach((g, gi) => loadMaterialIntoGroup(gi, g.materialId, true));
       } catch (e) {
         if (cancelled) return;
         toast({ title: "Gagal memuat dokumen", description: (e as Error).message, variant: "destructive" });
@@ -406,7 +427,8 @@ export function BuatTab({ editDokId = null }: { editDokId?: number | null } = {}
       return;
     }
     const tanpaFoto: string[] = [];
-    groups.forEach((g) => {
+    // Saat koreksi, foto item boleh kosong — server memakai ulang foto lama dari dokumen.
+    if (!editing) groups.forEach((g) => {
       g.units.forEach((u, ui) => u.items.forEach((it) => {
         if (it.hasil && !it.foto && cfgFor(g, it.label).fotoWajib) tanpaFoto.push(`${nameOf(g.materialId)} — Unit ${ui + 1} — ${it.label}`);
       }));
@@ -446,7 +468,9 @@ export function BuatTab({ editDokId = null }: { editDokId?: number | null } = {}
         body: JSON.stringify(body),
       });
       if (editing) {
-        toast({ title: "Dokumen intake selesai dilengkapi", description: "Status: sudah dicek pengawas, menunggu verifikasi gudang. Dokumen tampil di Riwayat seperti retur biasa." });
+        toast(editDoc?.status === "checked_supervisor"
+          ? { title: "Perubahan tersimpan", description: "Dokumen diperbarui dan kembali menunggu verifikasi gudang." }
+          : { title: "Dokumen intake selesai dilengkapi", description: "Status: sudah dicek pengawas, menunggu verifikasi gudang. Dokumen tampil di Riwayat seperti retur biasa." });
         setLocation("/retur?tab=riwayat");
         return;
       }
@@ -581,7 +605,8 @@ export function BuatTab({ editDokId = null }: { editDokId?: number | null } = {}
             <div className="space-y-2">
               <Label>Nomor Pengembalian (TUG 10) <span className="text-red-600 font-bold" title="Wajib diisi">*</span></Label>
               <Textarea value={catatan} onChange={(e) => setCatatan(e.target.value)} readOnly={editing} placeholder="Masukkan Nomor Pengembalian / Nomor TUG 10... (berlaku untuk semua material di dokumen ini)" rows={4} />
-              {editing && <p className="text-xs text-muted-foreground">Nomor terkunci — mengikuti dokumen intake yang sedang dilengkapi.</p>}
+              {editing && <p className="text-xs text-muted-foreground">Nomor terkunci — mengikuti dokumen yang sedang diubah.</p>}
+              {editing && editDoc?.status === "checked_supervisor" && <p className="text-xs text-muted-foreground">Foto ceklist lama akan dipakai kembali — unggah foto baru hanya bila ingin menggantinya.</p>}
             </div>
             <p className="text-xs text-muted-foreground">Satu dokumen bisa memuat beberapa material berbeda — tiap material punya unit &amp; daftar pemeriksaan sendiri. Tambahkan lewat tombol &quot;Tambah Material&quot; di bawah.</p>
           </CardContent>

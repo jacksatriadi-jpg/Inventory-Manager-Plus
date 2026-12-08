@@ -86,6 +86,7 @@ export interface ReturUnitDetail {
 
 export interface ReturDetail extends ReturDokumen {
   units: ReturUnitDetail[];
+  materials?: { id: number; name: string; code: string | null; jumlahUnit: number | null; nomorInspeksi?: string | null }[];
 }
 
 // ─── Template Formulir Inspeksi (Cetak Formulir 01-A..01-O) ─────────────────────

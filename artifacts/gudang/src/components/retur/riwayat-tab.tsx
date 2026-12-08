@@ -697,6 +697,14 @@ export function RiwayatTab() {
                         </Button>
                       </div>
                     )}
+                    {d.status === "checked_supervisor" && (isMaster || d.pengawasId === user?.id) && (
+                      <div>
+                        <Button size="sm" variant="outline" className="mt-1 h-7 gap-1 text-xs" onClick={() => setLocation(`/retur?tab=buat&dok=${d.id}`)}
+                          title="Koreksi isian sebelum dokumen diverifikasi gudang">
+                          <Pencil className="h-3.5 w-3.5" /> Koreksi
+                        </Button>
+                      </div>
+                    )}
                   </TableCell>
                   <TableCell title={(d.materials ?? []).map((m) => m.name).join(", ")}>{(d.materials?.length ?? 0) > 1 ? `${d.materials![0].name} +${d.materials!.length - 1}` : (d.materialName || <span className="text-xs text-muted-foreground">— belum ada material —</span>)}</TableCell>
                   <TableCell>{d.pengawasName ?? "-"}</TableCell>
