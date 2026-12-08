@@ -1066,7 +1066,7 @@ async function submitReturContent(req: Request, res: Response, actor: ReturActor
       [existingDocId],
     );
     for (const r of oldPw.rows as { unit_label: string; item_label: string; foto_file_id: string; foto_link: string | null }[]) {
-      reuseFotoLama.set(`${r.unit_label} ${r.item_label}`, { fileId: r.foto_file_id, link: r.foto_link });
+      reuseFotoLama.set(`${r.unit_label}\u0000${r.item_label}`, { fileId: r.foto_file_id, link: r.foto_link });
     }
   }
   for (let gi = 0; gi < groupsRaw.length; gi++) {
@@ -1155,7 +1155,7 @@ async function submitReturContent(req: Request, res: Response, actor: ReturActor
         for (const itRaw of (Array.isArray(u.items) ? (u.items as Record<string, unknown>[]) : [])) {
           if (!itRaw || typeof itRaw !== "object" || itRaw.foto) continue;
           const lab = typeof itRaw.label === "string" ? itRaw.label.trim() : "";
-          if (lab && reuseFotoLama.has(`${ul} ${lab}`)) itRaw.fotoIkutLama = true;
+          if (lab && reuseFotoLama.has(`${ul}\u0000${lab}`)) itRaw.fotoIkutLama = true;
         }
       }
       const v = validateCekItems(u.items, cfg, "pengawas");
@@ -1349,7 +1349,8 @@ async function submitReturContent(req: Request, res: Response, actor: ReturActor
     // Daftar material dokumen + jumlah_unit sampling per material.
     for (const g of groups) {
       await client.query(
-        `INSERT INTO retur_dokumen_material (dokumen_id, material_id, jumlah_unit) VALUES ($1, $2, $3)`,
+        `INSERT INTO retur_dokumen_material (dokumen_id, material_id, jumlah_unit) VALUES ($1, $2, $3)
+         ON CONFLICT (dokumen_id, material_id) DO UPDATE SET jumlah_unit = EXCLUDED.jumlah_unit`,
         [dokumenId, g.materialId, g.jumlahUnit],
       );
     }
@@ -1365,7 +1366,7 @@ async function submitReturContent(req: Request, res: Response, actor: ReturActor
         const unitId = unitRow.id;
         for (let ii = 0; ii < unit.items.length; ii++) {
           const it = unit.items[ii];
-          const f = unitFiles[gi][ui][ii] ?? (it.fotoIkutLama ? reuseFotoLama.get(`${unit.label} ${it.label}`) : undefined);
+          const f = unitFiles[gi][ui][ii] ?? (it.fotoIkutLama ? reuseFotoLama.get(`${unit.label}\u0000${it.label}`) : undefined);
           await client.query(
             `INSERT INTO retur_item_cek (unit_id, stage, item_label, hasil, catatan, foto_file_id, foto_link)
              VALUES ($1, 'pengawas', $2, $3, $4, $5, $6)`,
