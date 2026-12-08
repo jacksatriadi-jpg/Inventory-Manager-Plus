@@ -2135,12 +2135,13 @@ router.post("/retur/:id/verify", async (req, res): Promise<void> => {
 
 // ─── PUT /api/retur/:id/verify-items (gudang/master) — koreksi hasil cek gudang pada dokumen selesai ──
 router.put("/retur/:id/verify-items", async (req, res): Promise<void> => {
-  if (!(await requireGudang(req, res))) return;
+  const actor = await requireGudang(req, res);
+  if (!actor) return;
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) { res.status(400).json({ error: "id tidak valid" }); return; }
 
-  const docRes = await pool.query("SELECT id, status, material_id FROM retur_dokumen WHERE id = $1", [id]);
-  const docRow = docRes.rows[0] as { id: number; status: string; material_id: number } | undefined; // kolom sesuai SELECT
+  const docRes = await pool.query("SELECT id, status, material_id, pengawas_id FROM retur_dokumen WHERE id = $1", [id]);
+  const docRow = docRes.rows[0] as { id: number; status: string; material_id: number; pengawas_id: number | null } | undefined; // kolom sesuai SELECT
   if (!docRow) { res.status(404).json({ error: "Dokumen tidak ditemukan" }); return; }
   if (docRow.status !== "completed") { res.status(400).json({ error: "Dokumen belum selesai — gunakan menu Verifikasi" }); return; }
 
@@ -2153,7 +2154,8 @@ router.put("/retur/:id/verify-items", async (req, res): Promise<void> => {
 
   const cfg = await getTemplateConfig(docRow.material_id);
 
-  interface Edit { unitId: number; label: string; hasil: string | null; catatan: string | null }
+  // stage default 'gudang' (kompatibel); verifikator juga boleh mengoreksi isian pengawas.
+  interface Edit { unitId: number; stage: "pengawas" | "gudang"; label: string; hasil: string | null; catatan: string | null }
   const edits: Edit[] = [];
   for (const entry of unitsRaw as unknown[]) {
     if (!entry || typeof entry !== "object") { res.status(400).json({ error: "Unit tidak valid" }); return; }
@@ -2167,12 +2169,33 @@ router.put("/retur/:id/verify-items", async (req, res): Promise<void> => {
       const e = eRaw as Record<string, unknown>;
       const label = typeof e.itemLabel === "string" ? e.itemLabel.trim() : "";
       if (!label) { res.status(400).json({ error: "itemLabel wajib diisi" }); return; }
+      const stage: "pengawas" | "gudang" = e.stage === "pengawas" ? "pengawas" : "gudang";
       const hasil = typeof e.hasil === "string" ? e.hasil.trim() : "";
       const catatan = typeof e.catatan === "string" && e.catatan.trim() ? e.catatan.trim() : null;
-      if (!hasil) { edits.push({ unitId, label, hasil: null, catatan: null }); continue; } // hasil kosong = kosongkan baris gudang
+      if (!hasil) { edits.push({ unitId, stage, label, hasil: null, catatan: null }); continue; } // hasil kosong = kosongkan baris tsb
       const hv = validateHasil(label, hasil, cfgFor(cfg, label).options, cfgFor(cfg, label).tipeInput);
       if (!hv.ok) { res.status(400).json({ error: hv.error }); return; }
-      edits.push({ unitId, label, hasil: hv.value, catatan });
+      edits.push({ unitId, stage, label, hasil: hv.value, catatan });
+    }
+  }
+
+  // Koreksi jumlah unit per material (opsional).
+  const matEdits: { materialId: number; jumlahUnit: number | null }[] = [];
+  if (Array.isArray(body.materials)) {
+    const ownedRes = await pool.query("SELECT material_id FROM retur_dokumen_material WHERE dokumen_id = $1", [id]);
+    const owned = new Set<number>((ownedRes.rows as { material_id: number }[]).map((r) => r.material_id));
+    for (const m of body.materials as unknown[]) {
+      if (!m || typeof m !== "object") { res.status(400).json({ error: "materials tidak valid" }); return; }
+      const mm = m as Record<string, unknown>;
+      const materialId = typeof mm.materialId === "number" ? mm.materialId : NaN;
+      if (!owned.has(materialId)) { res.status(400).json({ error: "Material bukan milik dokumen ini" }); return; }
+      let ju: number | null = null;
+      if (mm.jumlahUnit !== null && mm.jumlahUnit !== undefined) {
+        const n = typeof mm.jumlahUnit === "number" ? mm.jumlahUnit : Number(mm.jumlahUnit);
+        if (!Number.isInteger(n) || n < 1) { res.status(400).json({ error: "jumlahUnit harus bilangan bulat >= 1" }); return; }
+        ju = n;
+      }
+      matEdits.push({ materialId, jumlahUnit: ju });
     }
   }
 
@@ -2181,20 +2204,24 @@ router.put("/retur/:id/verify-items", async (req, res): Promise<void> => {
     await client.query("BEGIN");
     for (const ed of edits) {
       if (ed.hasil === null) {
-        await client.query("DELETE FROM retur_item_cek WHERE unit_id = $1 AND stage = 'gudang' AND item_label = $2", [ed.unitId, ed.label]);
+        await client.query("DELETE FROM retur_item_cek WHERE unit_id = $1 AND stage = $2 AND item_label = $3", [ed.unitId, ed.stage, ed.label]);
         continue;
       }
       const up = await client.query(
-        "UPDATE retur_item_cek SET hasil = $1, catatan = $2 WHERE unit_id = $3 AND stage = 'gudang' AND item_label = $4",
-        [ed.hasil, ed.catatan, ed.unitId, ed.label],
+        "UPDATE retur_item_cek SET hasil = $1, catatan = $2 WHERE unit_id = $3 AND stage = $4 AND item_label = $5",
+        [ed.hasil, ed.catatan, ed.unitId, ed.stage, ed.label],
       );
       if (up.rowCount === 0) {
         await client.query(
           `INSERT INTO retur_item_cek (unit_id, stage, item_label, hasil, catatan, foto_file_id, foto_link)
-           VALUES ($1, 'gudang', $2, $3, $4, NULL, NULL)`,
-          [ed.unitId, ed.label, ed.hasil, ed.catatan],
+           VALUES ($1, $2, $3, $4, $5, NULL, NULL)`,
+          [ed.unitId, ed.stage, ed.label, ed.hasil, ed.catatan],
         );
       }
+    }
+    for (const me of matEdits) {
+      await client.query("UPDATE retur_dokumen_material SET jumlah_unit = $1 WHERE dokumen_id = $2 AND material_id = $3", [me.jumlahUnit, id, me.materialId]);
+      await client.query("UPDATE retur_dokumen SET jumlah_unit = $1 WHERE id = $2 AND material_id = $3", [me.jumlahUnit, id, me.materialId]);
     }
     await client.query("COMMIT");
   } catch (err: unknown) {
@@ -2204,6 +2231,16 @@ router.put("/retur/:id/verify-items", async (req, res): Promise<void> => {
     return;
   } finally {
     client.release();
+  }
+
+  // Beri tahu pengawas pemilik dokumen bahwa verifikator mengoreksi dokumennya.
+  if (docRow.pengawas_id) {
+    try {
+      await pool.query(
+        "INSERT INTO retur_notifikasi (user_id, dokumen_id, message) VALUES ($1, $2, $3)",
+        [docRow.pengawas_id, id, `Koreksi Retur #${id} oleh ${actor.username} — hasil & data dokumen diperbarui verifikator.`],
+      );
+    } catch { /* notifikasi best-effort */ }
   }
 
   const detail = await buildReturDetail(id);

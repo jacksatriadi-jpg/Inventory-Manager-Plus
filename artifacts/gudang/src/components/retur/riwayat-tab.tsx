@@ -1020,6 +1020,7 @@ function TugStikerDialog({ doc, onClose }: { doc: ReturDokumen | null; onClose: 
 
 // ─── Dialog koreksi hasil verifikasi gudang oleh master (PUT /retur/:id/verify-items) ──
 interface EditItemForm { hasil: string; catatan: string }
+type StageKey = "pengawas" | "gudang";
 
 function EditVerifyDialog({ doc, onClose }: { doc: ReturDokumen | null; onClose: (saved: boolean) => void }) {
   const { toast } = useToast();
@@ -1028,7 +1029,8 @@ function EditVerifyDialog({ doc, onClose }: { doc: ReturDokumen | null; onClose:
   const [saving, setSaving] = useState(false);
   // opsi per label dari template saat ini; null/absen = bawaan (pilihan = kode ada/hilang/rusak).
   const [cfgByLabel, setCfgByLabel] = useState<Record<string, { options: string[] | null; tipeInput: "opsi" | "teks" }>>({});
-  const [forms, setForms] = useState<Record<number, Record<string, EditItemForm>>>({});
+  const [forms, setForms] = useState<Record<number, Record<string, Record<StageKey, EditItemForm>>>>({});
+  const [jumlah, setJumlah] = useState<Record<number, string>>({});
 
   useEffect(() => {
     if (!doc) { setDetail(null); return; }
@@ -1042,18 +1044,22 @@ function EditVerifyDialog({ doc, onClose }: { doc: ReturDokumen | null; onClose:
         cfg = Object.fromEntries((t.items ?? []).map((i) => [i.label, { options: i.options, tipeInput: i.tipeInput ?? "opsi" }]));
       } catch { /* material tanpa template = opsi bawaan */ }
       if (!alive) return;
-      const fs: Record<number, Record<string, EditItemForm>> = {};
+      const fs: Record<number, Record<string, Record<StageKey, EditItemForm>>> = {};
       for (const u of d.units) {
         const labels: string[] = [];
         for (const it of u.items) if (!labels.includes(it.itemLabel)) labels.push(it.itemLabel);
-        fs[u.id] = Object.fromEntries(labels.map((l) => {
-          const gw = u.items.find((it) => it.stage === "gudang" && it.itemLabel === l);
-          return [l, { hasil: gw?.hasil ?? "", catatan: gw?.catatan ?? "" }];
-        }));
+        const pick = (stage: StageKey, l: string) => u.items.find((it) => it.stage === stage && it.itemLabel === l);
+        fs[u.id] = Object.fromEntries(labels.map((l) => [l, {
+          pengawas: { hasil: pick("pengawas", l)?.hasil ?? "", catatan: pick("pengawas", l)?.catatan ?? "" },
+          gudang: { hasil: pick("gudang", l)?.hasil ?? "", catatan: pick("gudang", l)?.catatan ?? "" },
+        }]));
       }
+      const jm: Record<number, string> = {};
+      for (const m of d.materials ?? []) jm[m.id] = m.jumlahUnit != null ? String(m.jumlahUnit) : "";
       setDetail(d);
       setCfgByLabel(cfg);
       setForms(fs);
+      setJumlah(jm);
     })()
       .catch((e) => { if (alive) toast({ title: "Gagal memuat dokumen", description: (e as Error).message, variant: "destructive" }); })
       .finally(() => { if (alive) setLoading(false); });
@@ -1070,8 +1076,8 @@ function EditVerifyDialog({ doc, onClose }: { doc: ReturDokumen | null; onClose:
     ];
   };
 
-  const setF = (unitId: number, label: string, p: Partial<EditItemForm>) =>
-    setForms((prev) => ({ ...prev, [unitId]: { ...prev[unitId], [label]: { ...prev[unitId][label], ...p } } }));
+  const setF = (unitId: number, label: string, stage: StageKey, p: Partial<EditItemForm>) =>
+    setForms((prev) => ({ ...prev, [unitId]: { ...prev[unitId], [label]: { ...prev[unitId][label], [stage]: { ...prev[unitId][label][stage], ...p } } } }));
 
   const save = async () => {
     if (!detail) return;
@@ -1082,11 +1088,13 @@ function EditVerifyDialog({ doc, onClose }: { doc: ReturDokumen | null; onClose:
         body: JSON.stringify({
           units: detail.units.map((u) => ({
             unitId: u.id,
-            items: Object.entries(forms[u.id] ?? {}).map(([itemLabel, f]) => ({ itemLabel, hasil: f.hasil, catatan: f.catatan })),
+            items: Object.entries(forms[u.id] ?? {}).flatMap(([itemLabel, f]) =>
+              (["pengawas", "gudang"] as StageKey[]).map((stage) => ({ itemLabel, stage, hasil: f[stage].hasil, catatan: f[stage].catatan }))),
           })),
+          materials: (detail.materials ?? []).map((m) => ({ materialId: m.id, jumlahUnit: jumlah[m.id] ? Number(jumlah[m.id]) : null })),
         }),
       });
-      toast({ title: `Hasil verifikasi dokumen #${detail.id} dikoreksi` });
+      toast({ title: `Dokumen #${detail.id} dikoreksi` });
       onClose(true);
     } catch (e) {
       toast({ title: "Gagal mengoreksi hasil", description: (e as Error).message, variant: "destructive" });
@@ -1099,15 +1107,27 @@ function EditVerifyDialog({ doc, onClose }: { doc: ReturDokumen | null; onClose:
     <Dialog open={doc !== null} onOpenChange={(open) => { if (!open) onClose(false); }}>
       <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="text-base">Koreksi hasil verifikasi — dokumen #{doc?.id}</DialogTitle>
+          <DialogTitle className="text-base">Koreksi dokumen — dokumen #{doc?.id}</DialogTitle>
           <DialogDescription className="text-xs">
-            {doc?.materialName} — ubah hasil &amp; catatan tahap gudang. Mengosongkan hasil menghapus hasil gudang komponen itu; foto tidak diubah.
+            {doc?.materialName} — ubah hasil &amp; catatan pengawas maupun gudang, dan jumlah unit. Mengosongkan hasil menghapus baris tsb. Foto, unit, dan disposisi tidak diubah.
           </DialogDescription>
         </DialogHeader>
         {loading || !detail ? (
           <p className="text-sm text-muted-foreground flex items-center gap-2 py-6"><Loader2 className="h-4 w-4 animate-spin" /> Memuat dokumen...</p>
         ) : (
           <div className="space-y-4">
+            {(detail.materials ?? []).length > 0 && (
+              <div className="space-y-2">
+                <div className="text-sm font-medium">Jumlah unit per material</div>
+                {(detail.materials ?? []).map((m) => (
+                  <div key={m.id} className="flex items-center gap-2 text-xs">
+                    <span className="min-w-48">{m.name}{m.code ? ` (${m.code})` : ""}</span>
+                    <Input className="h-8 w-24 text-xs" type="number" min={1} placeholder="—" value={jumlah[m.id] ?? ""}
+                      onChange={(e) => setJumlah((p) => ({ ...p, [m.id]: e.target.value }))} />
+                  </div>
+                ))}
+              </div>
+            )}
             {detail.units.map((u) => (
               <div key={u.id} className="space-y-2">
                 <div className="text-sm font-medium">{u.label}{u.sn ? <> — No. Inspeksi <span className="font-mono">{u.sn}</span></> : null}</div>
@@ -1115,39 +1135,36 @@ function EditVerifyDialog({ doc, onClose }: { doc: ReturDokumen | null; onClose:
                   <TableHeader>
                     <TableRow>
                       <TableHead className="text-xs">Komponen</TableHead>
-                      <TableHead className="text-xs">Pengawas</TableHead>
-                      <TableHead className="text-xs w-36">Hasil gudang</TableHead>
-                      <TableHead className="text-xs">Catatan</TableHead>
+                      <TableHead className="text-xs w-64">Hasil pengawas</TableHead>
+                      <TableHead className="text-xs w-64">Hasil gudang</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {Object.entries(forms[u.id] ?? {}).map(([label, f]) => {
-                      const pw = u.items.find((it) => it.stage === "pengawas" && it.itemLabel === label);
-                      return (
-                        <TableRow key={label}>
-                          <TableCell className="text-xs">{label}</TableCell>
-                          <TableCell className="text-xs">{pw ? hasilDisplay(pw.hasil) : "-"}</TableCell>
-                          <TableCell>
-                            {cfgByLabel[label]?.tipeInput === "teks" ? (
-                              <Input className="h-8 w-32 text-xs" placeholder="Ketik hasil..." value={f.hasil}
-                                onChange={(e) => setF(u.id, label, { hasil: e.target.value })} />
-                            ) : (
-                              <Select value={f.hasil || "skip"} onValueChange={(v) => setF(u.id, label, { hasil: v === "skip" ? "" : v })}>
-                                <SelectTrigger className="h-8 w-32 text-xs"><SelectValue /></SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="skip">Kosongkan</SelectItem>
-                                  {choicesFor(label).map((c) => <SelectItem key={c.value} value={c.value}>{c.display}</SelectItem>)}
-                                </SelectContent>
-                              </Select>
-                            )}
+                    {Object.entries(forms[u.id] ?? {}).map(([label, f]) => (
+                      <TableRow key={label}>
+                        <TableCell className="text-xs">{label}</TableCell>
+                        {(["pengawas", "gudang"] as StageKey[]).map((stage) => (
+                          <TableCell key={stage}>
+                            <div className="flex flex-col gap-1">
+                              {cfgByLabel[label]?.tipeInput === "teks" ? (
+                                <Input className="h-8 text-xs" placeholder="Ketik hasil..." value={f[stage].hasil}
+                                  onChange={(e) => setF(u.id, label, stage, { hasil: e.target.value })} />
+                              ) : (
+                                <Select value={f[stage].hasil || "skip"} onValueChange={(v) => setF(u.id, label, stage, { hasil: v === "skip" ? "" : v })}>
+                                  <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="skip">Kosongkan</SelectItem>
+                                    {choicesFor(label).map((c) => <SelectItem key={c.value} value={c.value}>{c.display}</SelectItem>)}
+                                  </SelectContent>
+                                </Select>
+                              )}
+                              <Input className="h-8 text-xs" placeholder="Catatan" value={f[stage].catatan}
+                                onChange={(e) => setF(u.id, label, stage, { catatan: e.target.value })} />
+                            </div>
                           </TableCell>
-                          <TableCell>
-                            <Input className="h-8 text-xs" placeholder="Catatan" value={f.catatan}
-                              onChange={(e) => setF(u.id, label, { catatan: e.target.value })} />
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
+                        ))}
+                      </TableRow>
+                    ))}
                   </TableBody>
                 </Table>
               </div>
