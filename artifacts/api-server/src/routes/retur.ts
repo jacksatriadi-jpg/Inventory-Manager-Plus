@@ -1366,11 +1366,12 @@ async function submitReturContent(req: Request, res: Response, actor: ReturActor
         const unitId = unitRow.id;
         for (let ii = 0; ii < unit.items.length; ii++) {
           const it = unit.items[ii];
-          const f = unitFiles[gi][ui][ii] ?? (it.fotoIkutLama ? reuseFotoLama.get(`${unit.label}\u0000${it.label}`) : undefined);
+          const reuse = it.fotoIkutLama ? reuseFotoLama.get(`${unit.label}\u0000${it.label}`) : undefined;
+          const f = unitFiles[gi][ui][ii] ?? (reuse ? { fileId: reuse.fileId, webViewLink: reuse.link ?? undefined } : undefined);
           await client.query(
             `INSERT INTO retur_item_cek (unit_id, stage, item_label, hasil, catatan, foto_file_id, foto_link)
              VALUES ($1, 'pengawas', $2, $3, $4, $5, $6)`,
-            [unitId, it.label, it.hasil, it.catatan, f?.fileId ?? null, (f as { webViewLink?: string } | undefined)?.webViewLink ?? f?.link ?? null],
+            [unitId, it.label, it.hasil, it.catatan, f?.fileId ?? null, f?.webViewLink ?? null],
           );
         }
       }
