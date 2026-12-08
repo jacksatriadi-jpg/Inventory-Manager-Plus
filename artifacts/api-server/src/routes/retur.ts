@@ -1344,6 +1344,12 @@ async function submitReturContent(req: Request, res: Response, actor: ReturActor
         return;
       }
       dokumenId = (upd.rows[0] as { id: number }).id;
+      // Koreksi: hapus unit & ceklist lama dulu — tanpa ini, save berikutnya MENAMBAH
+      // unit baru di atas yang lama sehingga jumlah unit membengkak. Foto lama di Drive dibiarkan
+      // (reuse map sudah dibangun sebelum transaksi).
+      await client.query("DELETE FROM retur_item_cek WHERE unit_id IN (SELECT id FROM retur_unit WHERE dokumen_id = $1)", [dokumenId]);
+      await client.query("DELETE FROM retur_unit WHERE dokumen_id = $1", [dokumenId]);
+      await client.query("DELETE FROM retur_dokumen_material WHERE dokumen_id = $1 AND material_id <> ALL($2::int[])", [dokumenId, groups.map((g) => g.materialId)]);
     }
 
     // Daftar material dokumen + jumlah_unit sampling per material.
