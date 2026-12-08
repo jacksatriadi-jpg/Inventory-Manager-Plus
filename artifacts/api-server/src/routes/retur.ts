@@ -1205,10 +1205,21 @@ async function submitReturContent(req: Request, res: Response, actor: ReturActor
   // Lampiran (hanya bila ada material sampling): gambar/PDF <=8MB, maks 10 file — diunggah ke folder dokumen di Drive.
   type LampiranInput = { name: string; dataUrl: string };
   const lampiranInputs: LampiranInput[] = [];
+  const lampiranPassthrough: LampiranFile[] = [];
+  // Payload mengirim lampiran: [] secara eksplisit = user menghapus semua lampiran di form.
+  let lampiranCleared = false;
   if (anySampling && Array.isArray(lampiranRaw)) {
+    if (lampiranRaw.length === 0) lampiranCleared = true;
     if (lampiranRaw.length > 20) { res.status(400).json({ error: "Maksimal 20 dokumen lampiran" }); return; }
     for (const lfRaw of lampiranRaw) {
       const lf = lfRaw as Record<string, unknown>;
+      // Passthrough: entri lampiran yang SUDAH tersimpan di Drive (dikirim kembali oleh form
+      // koreksi agar tidak hilang saat menambah lampiran baru) — dipertahankan apa adanya.
+      if (typeof lf.fileId === "string" && lf.fileId.trim() && typeof lf.dataUrl !== "string") {
+        const pn = typeof lf.name === "string" && lf.name.trim() ? lf.name.trim().slice(0, 120) : "lampiran";
+        lampiranPassthrough.push({ name: pn, fileId: lf.fileId.trim(), webViewLink: typeof lf.webViewLink === "string" ? lf.webViewLink : "" });
+        continue;
+      }
       const dataUrl = typeof lf.dataUrl === "string" ? lf.dataUrl : "";
       const name = typeof lf.name === "string" && lf.name.trim() ? lf.name.trim().slice(0, 120) : "lampiran";
       if (!/^data:(image\/[a-z0-9.+-]+|application\/pdf|application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet|application\/vnd\.ms-excel);base64,/i.test(dataUrl) && !/\.(xlsx|xls)$/i.test(name)) {
@@ -1250,21 +1261,26 @@ async function submitReturContent(req: Request, res: Response, actor: ReturActor
       docFolderId = exRow.folder_file_id ?? (await ensureReturFolder());
       tug10File = { fileId: exRow.tug10_file_id, webViewLink: exRow.tug10_link ?? "" };
     }
-    if (lampiranInputs.length === 0 && existingDocId !== null) {
-      // Koreksi tanpa lampiran baru: pertahankan lampiran yang sudah ada di dokumen.
+    if (lampiranInputs.length > 0) {
+      // Ada lampiran baru di payload -> yang baru di-upload + passthrough yang lama.
+      lampiranFiles = await Promise.all(lampiranInputs.map(async (lf, li) => {
+        const ext = lf.dataUrl.startsWith("data:application/pdf") ? "pdf"
+          : lf.dataUrl.startsWith("data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") ? "xlsx"
+          : lf.dataUrl.startsWith("data:application/vnd.ms-excel") ? "xls"
+          : /\.(xlsx|xls)$/i.test(lf.name) ? (lf.name.toLowerCase().endsWith(".xls") ? "xls" : "xlsx")
+          : extFromDataUrl(lf.dataUrl);
+        const up = await uploadReturDataUrl(lf.dataUrl, `Lampiran-${li + 1}-${sanitizeFolderName(lf.name)}.${ext}`, docFolderId);
+        return { name: lf.name, fileId: up.fileId, webViewLink: up.webViewLink };
+      }));
+      lampiranFiles = [...lampiranPassthrough, ...lampiranFiles];
+    } else if (lampiranPassthrough.length > 0) {
+      lampiranFiles = [...lampiranPassthrough];
+    } else if (existingDocId !== null && !lampiranCleared) {
+      // Koreksi TANPA lampiran baru: pertahankan lampiran yang sudah ada di dokumen.
       const exl = await pool.query("SELECT lampiran FROM retur_dokumen WHERE id = $1", [existingDocId]);
       const exLamp = exl.rows[0]?.lampiran;
       lampiranFiles = Array.isArray(exLamp) ? (exLamp as LampiranFile[]) : [];
     }
-    lampiranFiles = await Promise.all(lampiranInputs.map(async (lf, li) => {
-      const ext = lf.dataUrl.startsWith("data:application/pdf") ? "pdf"
-        : lf.dataUrl.startsWith("data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") ? "xlsx"
-        : lf.dataUrl.startsWith("data:application/vnd.ms-excel") ? "xls"
-        : /\.(xlsx|xls)$/i.test(lf.name) ? (lf.name.toLowerCase().endsWith(".xls") ? "xls" : "xlsx")
-        : extFromDataUrl(lf.dataUrl);
-      const up = await uploadReturDataUrl(lf.dataUrl, `Lampiran-${li + 1}-${sanitizeFolderName(lf.name)}.${ext}`, docFolderId);
-      return { name: lf.name, fileId: up.fileId, webViewLink: up.webViewLink };
-    }));
     // 1) Buat folder unit SECARA PARALEL (batas concurrency) — sebelumnya satu per satu.
     const folderJobs: { gi: number; ui: number; name: string }[] = [];
     groups.forEach((g, gi) => {

@@ -45,7 +45,7 @@ interface MatGroup {
   formDef: FormDefinition | null;
   samplingMode: boolean;
   jumlahUnit: string;
-  lampiranFiles: { name: string; dataUrl: string }[];
+  lampiranFiles: { name: string; dataUrl: string; fileId?: string; webViewLink?: string }[];
   templateLoading: boolean;
   templateError: string | null;
 }
@@ -290,6 +290,10 @@ export function BuatTab({ editDokId = null }: { editDokId?: number | null } = {}
             items: (u.items ?? []).filter((it) => it.stage === "pengawas").map((it) => ({ label: it.itemLabel, hasil: it.hasil, catatan: it.catatan ?? "", foto: "" })),
           });
         }
+        // Lampiran yang sudah tersimpan ikut dimuat (passthrough, tanpa bytes) supaya tampil
+        // di form dan ikut terkirim lagi saat simpan — tidak hilang saat koreksi.
+        const existingLamp = (d.lampiran ?? []).filter((l) => l.fileId).map((l) => ({ name: l.name, dataUrl: "", fileId: l.fileId, webViewLink: l.webViewLink }));
+        if (existingLamp.length > 0 && restored.length > 0) restored[0].lampiranFiles = existingLamp;
         if (restored.length > 0) setGroups(restored);
         setEditDoc(d);
         restored.forEach((g, gi) => loadMaterialIntoGroup(gi, g.materialId, true));
@@ -443,12 +447,17 @@ export function BuatTab({ editDokId = null }: { editDokId?: number | null } = {}
         toast({ title: "Jumlah unit wajib diisi", description: `Mode sampling (${nameOf(g.materialId)}): isi jumlah unit bilangan bulat >= 1.`, variant: "destructive" }); return;
       }
     }
-    const lampiranMerged = groups.flatMap((g) => g.lampiranFiles);
+    const lampiranMerged = groups.flatMap((g) => g.lampiranFiles).map((f) =>
+      f.fileId && !f.dataUrl ? { name: f.name, fileId: f.fileId, webViewLink: f.webViewLink ?? "" } : { name: f.name, dataUrl: f.dataUrl },
+    );
+    // Saat mengedit dokumen yang punya lampiran, daftar kirim SELALU (termasuk kosong) —
+    // supaya penghapusan lampiran di form benar-benar terhapus, bukan dianggap "tidak diubah".
+    const hadLampiran = editing && (editDoc?.lampiran?.length ?? 0) > 0;
     setSaving(true);
     try {
       const body: Record<string, unknown> = {
         catatan: catatan.trim(),
-        ...(lampiranMerged.length > 0 ? { lampiran: lampiranMerged } : {}),
+        ...(lampiranMerged.length > 0 || hadLampiran ? { lampiran: lampiranMerged } : {}),
         materials: groups.map((g) => ({
           materialId: Number(g.materialId),
           ...(g.samplingMode && /^\d+$/.test(g.jumlahUnit.trim()) ? { jumlahUnit: Number(g.jumlahUnit.trim()) } : {}),
@@ -673,7 +682,11 @@ export function BuatTab({ editDokId = null }: { editDokId?: number | null } = {}
                       <div className="space-y-1 max-w-md">
                         {g.lampiranFiles.map((f, fi) => (
                           <div key={fi} className="flex items-center justify-between gap-2 text-sm border rounded-md px-2 py-1">
-                            <span className="truncate">{f.name}</span>
+                            {f.fileId && f.webViewLink ? (
+                              <a href={f.webViewLink} target="_blank" rel="noreferrer" className="truncate text-primary underline">{f.name}</a>
+                            ) : (
+                              <span className="truncate">{f.name}</span>
+                            )}
                             <Button variant="ghost" size="sm" onClick={() => setGroups((prev) => prev.map((gg, i) => i !== gi ? gg : { ...gg, lampiranFiles: gg.lampiranFiles.filter((_, x) => x !== fi) }))}><Trash2 className="h-4 w-4" /></Button>
                           </div>
                         ))}
