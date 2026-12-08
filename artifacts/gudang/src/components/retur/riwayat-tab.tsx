@@ -125,12 +125,14 @@ export function RiwayatTab() {
   // Filter server-side; q didebounce 300 ms. Gudang hanya melihat dokumen selesai;
 // vendor/pengawas melihat semua dokumen miliknya (pending+selesai) supaya formulir
 // bisa langsung dicetak setelah dokumen disimpan.
-  const handleReject = async () => {
+  const handleReject = async (mode: "koreksi" | "hapus") => {
     if (!toReject || !rejectAlasan.trim()) return;
     setRejecting(true);
     try {
-      await returApi(`/${toReject.id}/tolak-verifikasi`, { method: "POST", body: JSON.stringify({ alasan: rejectAlasan.trim() }) });
-      toast({ title: "Verifikasi ditolak", description: `Dokumen #${toReject.id} dihapus; alasan dikirim ke notifikasi pengawas & gudang.` });
+      await returApi(`/${toReject.id}/tolak-verifikasi`, { method: "POST", body: JSON.stringify({ alasan: rejectAlasan.trim(), mode }) });
+      toast(mode === "koreksi"
+        ? { title: "Ditolak untuk koreksi", description: `Dokumen #${toReject.id} dikembalikan ke pengawas untuk diperbaiki; alasan dikirim sebagai notifikasi.` }
+        : { title: "Verifikasi ditolak", description: `Dokumen #${toReject.id} dihapus; alasan dikirim ke notifikasi pengawas & gudang.` });
       setToReject(null); setRejectAlasan("");
       notifyReturChanged(); loadDocs();
     } catch (e) {
@@ -729,6 +731,11 @@ export function RiwayatTab() {
                         : d.keputusan
                           ? <Badge className={KEPUTUSAN_BADGE[d.keputusan]}>{KEPUTUSAN_LABEL[d.keputusan]}</Badge>
                           : <span className="text-xs text-muted-foreground">-</span>}
+                    {d.status === "checked_supervisor" && d.rejectAlasan && (
+                      <div>
+                        <Badge className="mt-1 bg-red-100 text-red-800 border border-red-300" title={`Ditolak untuk koreksi oleh gudang: ${d.rejectAlasan}`}>PERLU KOREKSI</Badge>
+                      </div>
+                    )}
                     {d.parafGudang && (
                       <div>
                         <Badge className="mt-1 bg-emerald-600 text-white hover:bg-emerald-600 border-0" title="TUG.10 sudah diparaf petugas gudang — material sudah dicek dan difoto">TUG DIPARAF</Badge>
@@ -849,9 +856,10 @@ export function RiwayatTab() {
         <AlertDialogHeader>
           <AlertDialogTitle>Tolak verifikasi dokumen #{toReject?.id}?</AlertDialogTitle>
           <AlertDialogDescription>
-            Dokumen masih menunggu verifikasi gudang. Menolaknya akan MENGHAPUS permanen dokumen ini
-            (unit, ceklist, foto, data material, file Drive). Alasan di bawah dikirim sebagai notifikasi
-            ke pengawas pembuat dokumen dan petugas gudang.
+            Pilih cara menolak: <b>Tolak untuk Koreksi</b> mengembalikan dokumen ke pengawas untuk
+            diperbaiki (dokumen tetap ada di Riwayat); <b>Tolak &amp; Hapus</b> menghapus permanen
+            dokumen ini (unit, ceklist, foto, data material, file Drive). Alasan di bawah wajib diisi
+            dan dikirim sebagai notifikasi ke pengawas pembuat dokumen dan petugas gudang.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <Label className="text-xs font-medium">Alasan penolakan (wajib)</Label>
@@ -859,8 +867,12 @@ export function RiwayatTab() {
           placeholder="Contoh: material tidak sesuai fisik, foto tidak jelas, dokumen salah input..." maxLength={500} />
         <AlertDialogFooter>
           <AlertDialogCancel>Batal</AlertDialogCancel>
+          <AlertDialogAction className="bg-amber-600 text-white hover:bg-amber-700"
+            disabled={!rejectAlasan.trim() || rejecting} onClick={() => handleReject("koreksi")}>
+            {rejecting ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}Tolak untuk Koreksi
+          </AlertDialogAction>
           <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            disabled={!rejectAlasan.trim() || rejecting} onClick={handleReject}>
+            disabled={!rejectAlasan.trim() || rejecting} onClick={() => handleReject("hapus")}>
             {rejecting ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}Tolak &amp; Hapus
           </AlertDialogAction>
         </AlertDialogFooter>

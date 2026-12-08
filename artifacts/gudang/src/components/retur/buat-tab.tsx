@@ -606,6 +606,11 @@ export function BuatTab({ editDokId = null }: { editDokId?: number | null } = {}
               <Label>Nomor Pengembalian (TUG 10) <span className="text-red-600 font-bold" title="Wajib diisi">*</span></Label>
               <Textarea value={catatan} onChange={(e) => setCatatan(e.target.value)} readOnly={editing} placeholder="Masukkan Nomor Pengembalian / Nomor TUG 10... (berlaku untuk semua material di dokumen ini)" rows={4} />
               {editing && <p className="text-xs text-muted-foreground">Nomor terkunci — mengikuti dokumen yang sedang diubah.</p>}
+              {editing && editDoc?.rejectAlasan && (
+                <div className="rounded-md border border-red-200 bg-red-50 p-2 text-xs text-red-700">
+                  Verifikasi ditolak oleh gudang — mohon perbaiki: {editDoc.rejectAlasan}
+                </div>
+              )}
               {editing && editDoc?.status === "checked_supervisor" && <p className="text-xs text-muted-foreground">Foto ceklist lama akan dipakai kembali — unggah foto baru hanya bila ingin menggantinya.</p>}
             </div>
             <p className="text-xs text-muted-foreground">Satu dokumen bisa memuat beberapa material berbeda — tiap material punya unit &amp; daftar pemeriksaan sendiri. Tambahkan lewat tombol &quot;Tambah Material&quot; di bawah.</p>

@@ -316,6 +316,10 @@ async function setupDatabase() {
     // nomor_inspeksi: LEGACY — nomor inspeksi tingkat dokumen TUG (kolom lama). Nilai CANONICAL sekarang
     // per material di retur_dokumen_material.nomor_inspeksi; kolom ini tetap ada sebagai fallback data lama.
     await pool.query(`ALTER TABLE retur_dokumen ADD COLUMN IF NOT EXISTS nomor_inspeksi TEXT;`);
+    // reject_alasan/rejected_at: verifikasi DITOLAK untuk KOREKSI (dokumen tetap ada sampai
+    // pengawas memperbaiki; flag dibersihkan saat dokumen disimpan ulang). NULL = tidak ditolak.
+    await pool.query(`ALTER TABLE retur_dokumen ADD COLUMN IF NOT EXISTS reject_alasan TEXT;`);
+    await pool.query(`ALTER TABLE retur_dokumen ADD COLUMN IF NOT EXISTS rejected_at TIMESTAMPTZ;`);
     // nomor_inspeksi per material: diisi master dari Riwayat setelah verifikasi.
     await pool.query(`ALTER TABLE retur_dokumen_material ADD COLUMN IF NOT EXISTS nomor_inspeksi TEXT;`);
     // Backfill: dokumen lama (1 material) punya nilai dokumen-level — pindahkan ke junction row agar nilai lama ikut tampil.
