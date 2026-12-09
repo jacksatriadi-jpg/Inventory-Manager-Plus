@@ -828,6 +828,7 @@ export function RiwayatTab() {
                           tetap + object-contain menyisakan padding abu → terlihat "mengecil". */}
                       <DriveImg fileId={d.tug10FileId} alt={`TUG10 #${d.id}`} className="h-20 w-16" imgClassName="h-20 w-auto max-w-40 object-scale-down" />
                       {canReuploadTug10(d) && (
+                        <>
                         <Button
                           size="sm" variant="ghost" className="h-7 w-7 shrink-0"
                           disabled={tug10Busy === d.id}
@@ -846,6 +847,7 @@ export function RiwayatTab() {
                         >
                           <ImagePlus className="h-3.5 w-3.5" />
                         </Button>
+                        </>
                       )}
                       <Button
                         size="sm" variant="ghost" className="h-7 w-7 shrink-0"
