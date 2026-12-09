@@ -386,7 +386,7 @@ export function VerifikasiTab({ initialDok }: { initialDok?: number | null }) {
                 ) : (
                   <>
                   <p className="text-xs text-muted-foreground mb-2">Komponen bertanda <span className="text-red-600 font-bold">*</span> wajib difoto — aturannya mengikuti pengawas: hanya komponen yang difoto pengawas yang menuntut foto gudang (verifikasi ditolak bila hasil diisi tanpa foto). Hasil &amp; catatan gudang terisi otomatis mengikuti cek pengawas — ubah seperlunya bila hasil gudang berbeda. Foto gudang otomatis terisi sama dengan foto pengawas — klik Ganti/Galeri untuk menggantinya.</p>
-                  <Table>
+                  <Table className="min-w-[900px]">
                     <TableHeader>
                       <TableRow>
                         <TableHead>Komponen</TableHead>
@@ -542,7 +542,7 @@ export function VerifikasiTab({ initialDok }: { initialDok?: number | null }) {
             <p className="text-sm text-muted-foreground">Tidak ada dokumen retur yang menunggu verifikasi.</p>
           )
         ) : (
-          <Table>
+          <Table className="min-w-[900px]">
             <TableHeader>
               <TableRow>
                 <TableHead>#</TableHead>

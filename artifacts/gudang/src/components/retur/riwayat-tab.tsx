@@ -715,9 +715,9 @@ export function RiwayatTab() {
       </CardHeader>
       <CardContent>
         <div className="flex flex-wrap items-center gap-2 mb-4">
-          <div className="relative">
+          <div className="relative w-full sm:w-auto">
             <Search className="h-4 w-4 absolute left-2.5 top-2.5 text-muted-foreground pointer-events-none" />
-            <Input className="h-8 w-64 pl-8 text-sm" placeholder="Cari material / nomor TUG / inspeksi (sebagian juga bisa)..." value={q} onChange={(e) => setQ(e.target.value)} />
+            <Input className="h-8 w-[calc(100%-2px)] sm:w-64 pl-8 text-sm" placeholder="Cari material / nomor TUG / inspeksi (sebagian juga bisa)..." value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           {gudangView && (
             <Select value={keputusanF} onValueChange={(v) => setKeputusanF(v as "semua" | Keputusan)} >
@@ -730,7 +730,7 @@ export function RiwayatTab() {
             </Select>
           )}
           <Select value={statusF || "all"} onValueChange={(v) => setStatusF(v === "intake" ? "intake" : "")}>
-            <SelectTrigger className="h-8 w-52 text-sm"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="h-8 w-[calc(50%-4px)] md:w-52 text-sm"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">{gudangView ? "Semua dokumen selesai" : "Semua dokumen saya"}</SelectItem>
               <SelectItem value="intake">Intake — belum lengkap</SelectItem>
@@ -738,7 +738,7 @@ export function RiwayatTab() {
           </Select>
           {gudangView && (
             <Select value={String(pengawasF)} onValueChange={(v) => setPengawasF(Number(v))}>
-              <SelectTrigger className="h-8 w-52 text-sm"><SelectValue placeholder="Semua pengawas" /></SelectTrigger>
+              <SelectTrigger className="h-8 w-[calc(50%-4px)] md:w-52 text-sm"><SelectValue placeholder="Semua pengawas" /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="0">Semua pengawas</SelectItem>
                 {pengawasList.map((p) => (
@@ -766,7 +766,7 @@ export function RiwayatTab() {
             <p className="text-sm text-muted-foreground">{q.trim() !== "" || keputusanF !== "semua" || statusF !== "" || pengawasF !== 0 ? "Tidak ada dokumen yang cocok dengan filter." : gudangView ? "Belum ada dokumen retur yang selesai diverifikasi." : 'Belum ada dokumen retur. Buat dokumen pada tab "Buat Retur" — setelah tersimpan, formulir inspeksi bisa dicetak di sini.'}</p>
           )
         ) : (
-          <Table>
+          <Table className="min-w-[1100px]">
             <TableHeader>
               <TableRow>
                 <TableHead className="w-10">

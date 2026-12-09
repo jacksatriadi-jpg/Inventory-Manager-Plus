@@ -73,16 +73,18 @@ export default function Retur() {
 
   return (
     <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div className="flex items-center gap-3">
-        <PackageX className="w-8 h-8 text-primary" />
-        <div>
-          <h2 className="text-3xl font-bold tracking-tight">Material Retur</h2>
-          <p className="text-muted-foreground mt-1">Dokumen TUG10 + pemeriksaan dua tahap: pengawas lalu verifikasi gudang.</p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div className="flex items-center gap-3">
+          <PackageX className="w-6 h-6 sm:w-8 sm:h-8 text-primary shrink-0" />
+          <div>
+            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">Material Retur</h2>
+            <p className="text-muted-foreground mt-1 text-sm sm:text-base">Dokumen TUG10 + pemeriksaan dua tahap: pengawas lalu verifikasi gudang.</p>
+          </div>
         </div>
         {/* Panduan penggunaan (PDF statis, ikut ter-bundling dari public/) — utk semua pengguna retur */}
         <Button
           variant="outline"
-          className="ml-auto shrink-0"
+          className="w-full sm:w-auto sm:ml-auto shrink-0 justify-center"
           onClick={() => window.open("/panduan-retur-material.pdf", "_blank", "noopener")}
         >
           <BookOpen className="w-4 h-4 mr-2" /> Panduan
@@ -90,20 +92,20 @@ export default function Retur() {
       </div>
 
       <Tabs value={tab} onValueChange={(t) => setLocation(`/retur?tab=${t}`)} className="w-full">
-        <TabsList className={`h-12 w-full max-w-2xl grid ${cols}`}>
-          <TabsTrigger value="buat" className="text-sm sm:text-base">
+        <TabsList className={`h-auto md:h-12 w-full max-w-2xl flex md:grid ${cols} overflow-x-auto md:overflow-visible rounded-xl p-1 [&::-webkit-scrollbar]:hidden`}>
+          <TabsTrigger value="buat" className="shrink-0 whitespace-nowrap text-sm sm:text-base">
             <ClipboardCheck className="w-4 h-4 mr-2" /> Buat Retur
           </TabsTrigger>
           {gudang && (
-            <TabsTrigger value="verifikasi" className="text-sm sm:text-base">
+            <TabsTrigger value="verifikasi" className="shrink-0 whitespace-nowrap text-sm sm:text-base">
               <ShieldCheck className="w-4 h-4 mr-2" /> Verifikasi
             </TabsTrigger>
           )}
-          <TabsTrigger value="riwayat" className="text-sm sm:text-base">
+          <TabsTrigger value="riwayat" className="shrink-0 whitespace-nowrap text-sm sm:text-base">
             <History className="w-4 h-4 mr-2" /> Riwayat
           </TabsTrigger>
           {master && (
-            <TabsTrigger value="pengaturan" className="text-sm sm:text-base">
+            <TabsTrigger value="pengaturan" className="shrink-0 whitespace-nowrap text-sm sm:text-base">
               <Settings className="w-4 h-4 mr-2" /> Pengaturan
             </TabsTrigger>
           )}
