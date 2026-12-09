@@ -445,8 +445,14 @@ app.use("/api", router);
 
 // Serve frontend static files
 const frontendPath = path.resolve(__dirname, "../../gudang/dist/public");
-app.use(express.static(frontendPath));
+// index.html WAJIB no-cache: hashed asset boleh di-cache lama, tapi index.html yang menunjuk
+// asset baru harus selalu direvalidasi — kalau tidak, user terus memakai bundle lama (incident
+// "foto TUG10 hitam" dicoba 2x karena browser memuat kode lama dari cache disk).
+app.use(express.static(frontendPath, {
+  setHeaders: (res, filePath) => { if (filePath.endsWith("index.html")) res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate"); },
+}));
 app.get("/{*path}", (_req, res) => {
+  res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
   res.sendFile(path.join(frontendPath, "index.html"));
 });
 
