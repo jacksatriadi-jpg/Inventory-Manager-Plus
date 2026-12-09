@@ -25,10 +25,83 @@ interface DriveStatus {
 export function PengaturanTab() {
   return (
     <div className="space-y-6">
+      <ModeUsersPanel />
       <DrivePanel />
       <FormAssignPanel />
       <TemplateEditor />
     </div>
+  );
+}
+
+// Mode pengisian retur per user: 'intake' = boleh jalur intake (foto TUG.10 + nomor saja),
+// 'form' = wajib formulir retur lengkap (toggle intake disembunyikan, POST /intake diblokir server).
+function ModeUsersPanel() {
+  const { toast } = useToast();
+  const [rows, setRows] = useState<{ id: number; username: string; role: string; retur_mode: string }[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<number | null>(null);
+
+  const load = () => {
+    setLoading(true);
+    returApi<{ id: number; username: string; role: string; retur_mode: string }[]>("/pengaturan/modes")
+      .then((d) => setRows(Array.isArray(d) ? d : []))
+      .catch((e) => toast({ title: "Gagal memuat daftar user", description: (e as Error).message, variant: "destructive" }))
+      .finally(() => setLoading(false));
+  };
+  useEffect(() => { load(); }, []);
+
+  const setMode = async (userId: number, mode: "intake" | "form") => {
+    setBusyId(userId);
+    try {
+      await returApi(`/pengaturan/modes/${userId}`, { method: "PUT", body: JSON.stringify({ mode }) });
+      setRows((rs) => rs.map((r) => (r.id === userId ? { ...r, retur_mode: mode } : r)));
+      toast({ title: "Mode tersimpan" });
+    } catch (e) {
+      toast({ title: "Gagal menyimpan mode", description: (e as Error).message, variant: "destructive" });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base flex items-center gap-2"><ListChecks className="h-4 w-4" /> Mode Pengisian Retur per User</CardTitle>
+        <CardDescription>
+          Pilih user yang boleh memakai jalur <b>Intake</b> (foto TUG.10 + nomor saja, formulir menyusul dari Riwayat),
+          dan user yang <b>wajib mengisi formulir retur lengkap</b>. Perubahan berlaku langsung.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {loading ? (
+          <p className="text-sm text-muted-foreground flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Memuat...</p>
+        ) : rows.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Belum ada user dengan akses retur.</p>
+        ) : (
+          <div className="space-y-2">
+            {rows.map((u) => (
+              <div key={u.id} className="flex items-center gap-3 border rounded-lg p-3">
+                <div className="flex-1 min-w-0">
+                  <span className="font-medium">{u.username}</span>
+                  {u.role === "master" && <Badge className="ml-2 bg-purple-100 text-purple-800 border border-purple-300" title="Akun master selalu boleh keduanya">master</Badge>}
+                </div>
+                {busyId === u.id ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Select value={u.retur_mode} onValueChange={(v) => void setMode(u.id, v as "intake" | "form")}>
+                    <SelectTrigger className="h-8 w-full sm:w-72 text-sm"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="intake">Boleh jalur Intake</SelectItem>
+                      <SelectItem value="form">Wajib formulir lengkap</SelectItem>
+                    </SelectContent>
+                  </Select>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

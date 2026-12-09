@@ -376,6 +376,9 @@ async function setupDatabase() {
     await pool.query(`
       ALTER TABLE retur_dokumen ALTER COLUMN material_id DROP NOT NULL;
       ALTER TABLE retur_dokumen ADD COLUMN IF NOT EXISTS paraf_gudang BOOLEAN NOT NULL DEFAULT FALSE;
+      // Mode pengisian retur per user: 'intake' = boleh buat dokumen intake (foto+nomor saja),
+      // 'form' = wajib isi formulir retur lengkap (toggle intake disembunyikan + POST /intake diblokir).
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS retur_mode TEXT NOT NULL DEFAULT 'intake';
     `);
     await pool.query(`
       CREATE INDEX IF NOT EXISTS retur_dokumen_status_idx ON retur_dokumen (status);

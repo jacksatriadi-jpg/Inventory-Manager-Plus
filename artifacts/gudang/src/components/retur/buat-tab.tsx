@@ -93,6 +93,13 @@ export function BuatTab({ editDokId = null }: { editDokId?: number | null } = {}
   // nomor (POST /intake); 'edit' = melengkapi dokumen intake bawaan ?dok= dari Riwayat
   // (PUT /:id/lengkapi). Draft IndexedDB TIDAK dipakai pada kedua jalur ini.
   const [mode, setMode] = useState<"full" | "intake">("full");
+  // Mode pengisian akun ini (diset di Pengaturan Retur): 'form' = toggle intake disembunyikan.
+  const [selfMode, setSelfMode] = useState<"intake" | "form">("intake");
+  useEffect(() => {
+    returApi<{ mode: string }>("/mode-self")
+      .then((d) => setSelfMode(d.mode === "form" ? "form" : "intake"))
+      .catch(() => { /* gagal ambil → biarkan default (perilaku lama) */ });
+  }, []);
   const [editDoc, setEditDoc] = useState<ReturDetail | null>(null);
   const editing = editDokId != null;
   const modeRef = useRef(mode);
@@ -543,9 +550,11 @@ export function BuatTab({ editDokId = null }: { editDokId?: number | null } = {}
           <Button variant={mode === "full" ? "default" : "outline"} size="sm" onClick={() => setMode("full")}>
             <FileText className="h-4 w-4 mr-2" /> Formulir Retur Lengkap
           </Button>
-          <Button variant={mode === "intake" ? "default" : "outline"} size="sm" onClick={() => setMode("intake")}>
-            <Camera className="h-4 w-4 mr-2" /> Intake TUG.10 (foto + nomor)
-          </Button>
+          {selfMode !== "form" && (
+            <Button variant={mode === "intake" ? "default" : "outline"} size="sm" onClick={() => setMode("intake")}>
+              <Camera className="h-4 w-4 mr-2" /> Intake TUG.10 (foto + nomor)
+            </Button>
+          )}
           {mode === "intake" && (
             <p className="text-xs text-muted-foreground basis-full sm:basis-auto">
               Untuk di lapangan: foto surat TUG.10 + nomor saja, dokumen langsung tersimpan. Isian formulir menyusul dari Riwayat (tombol Lengkapi).

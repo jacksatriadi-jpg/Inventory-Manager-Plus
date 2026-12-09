@@ -937,6 +937,13 @@ router.post("/retur/intake", async (req, res): Promise<void> => {
   const actor = await requireReturUser(req, res);
   if (!actor) return;
 
+  // Mode pengisian per user (Pengaturan → Mode Pengisian): 'form' memblokir jalur intake.
+  const modeRes = await pool.query("SELECT retur_mode FROM users WHERE id = $1", [actor.id]);
+  if ((modeRes.rows[0]?.retur_mode as string | undefined) === "form") {
+    res.status(403).json({ error: "Akun Anda diatur wajib mengisi formulir retur lengkap — jalur intake tidak tersedia. Ubah melalui Pengaturan Retur bila perlu." });
+    return;
+  }
+
   const body = bodyObject(req);
   const tug10Photo = body.tug10Photo;
   const catatan = typeof body.catatan === "string" ? body.catatan.trim() : "";
@@ -1877,6 +1884,46 @@ router.get("/retur/:id/ba-inspeksi/download", async (req, res): Promise<void> =>
     logger.error({ err, docId: id, fileId }, "Retur: stream BA Inspeksi gagal");
     res.status(502).json({ error: "Gagal mengambil file BA Inspeksi dari Google Drive" });
   }
+});
+
+// ─── GET /api/retur/mode-self — mode pengisian utk pemanggil (intake|form) ───────
+router.get("/retur/mode-self", async (req, res): Promise<void> => {
+  const actor = await requireReturUser(req, res);
+  if (!actor) return;
+  const row = await pool.query("SELECT retur_mode FROM users WHERE id = $1", [actor.id]);
+  res.json({ mode: (row.rows[0]?.retur_mode as string) ?? "intake" });
+});
+
+// ─── GET /api/retur/pengaturan/modes (gudang/master) — daftar user retur + mode ───
+router.get("/retur/pengaturan/modes", async (req, res): Promise<void> => {
+  const actor = await requireGudang(req, res);
+  if (!actor) return;
+  const result = await pool.query(
+    `SELECT id, username, role, retur_mode FROM users
+     WHERE role = 'master' OR menu_access @> '["/retur"]'::jsonb OR menu_access @> '["retur:gudang"]'::jsonb
+     ORDER BY username`,
+  );
+  res.json(result.rows as { id: number; username: string; role: string; retur_mode: string }[]);
+});
+
+// ─── PUT /api/retur/pengaturan/modes/:userId (gudang/master) — atur mode satu user ─
+router.put("/retur/pengaturan/modes/:userId", async (req, res): Promise<void> => {
+  const actor = await requireGudang(req, res);
+  if (!actor) return;
+  const userId = Number(req.params.userId);
+  const mode = bodyObject(req).mode;
+  if (!Number.isInteger(userId) || (mode !== "intake" && mode !== "form")) {
+    res.status(400).json({ error: "Parameter tidak valid (mode harus 'intake' atau 'form')" });
+    return;
+  }
+  if (userId === actor.id) { res.status(400).json({ error: "Tidak dapat mengubah mode sendiri" }); return; }
+  const upd = await pool.query(
+    `UPDATE users SET retur_mode = $1 WHERE id = $2 AND (role = 'master' OR menu_access @> '["/retur"]'::jsonb OR menu_access @> '["retur:gudang"]'::jsonb) RETURNING id`,
+    [mode, userId],
+  );
+  if (upd.rows.length === 0) { res.status(404).json({ error: "User tidak ditemukan atau tidak memiliki akses retur" }); return; }
+  logger.info({ userId, mode, actor: actor.username }, "Retur: mode pengisian user diubah");
+  res.json({ ok: true, userId, mode });
 });
 
 // ─── GET /api/retur/pengawas (gudang/master) — daftar pengawas utk filter riwayat ──
