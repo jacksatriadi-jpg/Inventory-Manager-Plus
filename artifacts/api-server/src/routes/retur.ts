@@ -1539,14 +1539,17 @@ router.get("/retur", async (req, res): Promise<void> => {
   const qRaw = req.query.q;
   const statusRaw = req.query.status;
   const keputusanRawQ = req.query.keputusan;
+  const pengawasRaw = req.query.pengawas;
   const q = typeof qRaw === "string" ? qRaw.trim() : "";
   const statusF = statusRaw === "intake" || statusRaw === "checked_supervisor" || statusRaw === "completed" ? statusRaw : "";
   const keputusanF = keputusanRawQ === "layak_pakai" || keputusanRawQ === "usul_hapus" ? keputusanRawQ : "";
+  const pengawasF = Number.isInteger(Number(pengawasRaw)) && Number(pengawasRaw) > 0 ? Number(pengawasRaw) : 0;
 
   const conds: string[] = [];
   const args: (string | number)[] = [];
   if (!isGudang) { args.push(actor.id); conds.push(`d.pengawas_id = $${args.length}`); }
   if (statusF) { args.push(statusF); conds.push(`d.status = $${args.length}`); }
+  if (pengawasF && isGudang) { args.push(pengawasF); conds.push(`d.pengawas_id = $${args.length}`); }
   if (q) {
     // Pencarian partial & toleran spasi/tanda hubung: mengetik sebagian nomor TUG (mis. 4 digit
     // terakhir) atau kode material tetap menemukan dokumen. Nomor dinormalisasi (spasi & '-' dibuang)
@@ -1840,6 +1843,18 @@ router.post("/retur/:id/ba-inspeksi", async (req, res): Promise<void> => {
   );
   logger.info({ docId: id, actor: actor.username, count: uploaded.length }, "Retur: BA Inspeksi diunggah");
   res.json({ ok: true, id, baInspeksi: merged });
+});
+
+// ─── GET /api/retur/pengawas (gudang/master) — daftar pengawas utk filter riwayat ──
+router.get("/retur/pengawas", async (req, res): Promise<void> => {
+  const actor = await requireGudang(req, res);
+  if (!actor) return;
+  const result = await pool.query(
+    `SELECT DISTINCT d.pengawas_id AS id, p.username
+     FROM retur_dokumen d JOIN users p ON p.id = d.pengawas_id
+     ORDER BY p.username`,
+  );
+  res.json(result.rows as { id: number; username: string }[]);
 });
 
 // ─── GET /api/retur/:id — detail penuh (gudang ATAU pengawas pemilik) ───────────

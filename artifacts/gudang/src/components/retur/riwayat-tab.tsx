@@ -81,6 +81,9 @@ export function RiwayatTab() {
   const [exporting, setExporting] = useState<"excel" | "pdf" | "form" | null>(null);
   const [q, setQ] = useState("");
   const [keputusanF, setKeputusanF] = useState<"semua" | Keputusan>("semua");
+  // Filter pengawas (khusus view gudang): 0 = semua. Daftar sumber diambil sekali dari API.
+  const [pengawasF, setPengawasF] = useState<number>(0);
+  const [pengawasList, setPengawasList] = useState<{ id: number; username: string }[]>([]);
   const { user } = useAuth();
   const gudangView = isReturGudang(user);
   // Koreksi & Hapus mengikuti gerbang backend requireGudang: master ATAU menuAccess "retur:gudang".
@@ -180,12 +183,20 @@ export function RiwayatTab() {
     }
   };
 
+  useEffect(() => {
+    if (!gudangView) return;
+    returApi<{ id: number; username: string }[]>(`/pengawas`)
+      .then((l) => setPengawasList(l))
+      .catch(() => { /* filter tetap tersedia tanpa daftar — biarkan senyap */ });
+  }, [gudangView]);
+
   const loadDocs = useCallback(() => {
     const params = new URLSearchParams();
     if (statusF === "intake") params.set("status", "intake");
     else if (gudangView) params.set("status", "completed");
     if (q.trim()) params.set("q", q.trim());
     if (keputusanF !== "semua") params.set("keputusan", keputusanF);
+    if (pengawasF) params.set("pengawas", String(pengawasF));
     returApi<ReturDokumen[]>(`?${params.toString()}`)
       .then((d) => {
         setDocs(d);
@@ -198,7 +209,7 @@ export function RiwayatTab() {
         toast({ title: "Gagal memuat riwayat", description: (e as Error).message, variant: "destructive" });
       })
       .finally(() => setLoading(false));
-  }, [q, keputusanF, gudangView, statusF, toast]);
+  }, [q, keputusanF, pengawasF, gudangView, statusF, toast]);
 
   useEffect(() => {
     const t = setTimeout(loadDocs, 300);
@@ -714,8 +725,19 @@ export function RiwayatTab() {
               <SelectItem value="intake">Intake — belum lengkap</SelectItem>
             </SelectContent>
           </Select>
-          {(q.trim() !== "" || keputusanF !== "semua" || statusF !== "") && (
-            <Button size="sm" variant="ghost" onClick={() => { setQ(""); setKeputusanF("semua"); setStatusF(""); }}>Reset filter</Button>
+          {gudangView && (
+            <Select value={String(pengawasF)} onValueChange={(v) => setPengawasF(Number(v))}>
+              <SelectTrigger className="h-8 w-52 text-sm"><SelectValue placeholder="Semua pengawas" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="0">Semua pengawas</SelectItem>
+                {pengawasList.map((p) => (
+                  <SelectItem key={p.id} value={String(p.id)}>{p.username}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          {(q.trim() !== "" || keputusanF !== "semua" || statusF !== "" || pengawasF !== 0) && (
+            <Button size="sm" variant="ghost" onClick={() => { setQ(""); setKeputusanF("semua"); setStatusF(""); setPengawasF(0); }}>Reset filter</Button>
           )}
         </div>
         {listError && docs.length > 0 && (
@@ -730,7 +752,7 @@ export function RiwayatTab() {
               <button className="underline" onClick={loadDocs}>Coba lagi</button>
             </p>
           ) : (
-            <p className="text-sm text-muted-foreground">{q.trim() !== "" || keputusanF !== "semua" || statusF !== "" ? "Tidak ada dokumen yang cocok dengan filter." : gudangView ? "Belum ada dokumen retur yang selesai diverifikasi." : 'Belum ada dokumen retur. Buat dokumen pada tab "Buat Retur" — setelah tersimpan, formulir inspeksi bisa dicetak di sini.'}</p>
+            <p className="text-sm text-muted-foreground">{q.trim() !== "" || keputusanF !== "semua" || statusF !== "" || pengawasF !== 0 ? "Tidak ada dokumen yang cocok dengan filter." : gudangView ? "Belum ada dokumen retur yang selesai diverifikasi." : 'Belum ada dokumen retur. Buat dokumen pada tab "Buat Retur" — setelah tersimpan, formulir inspeksi bisa dicetak di sini.'}</p>
           )
         ) : (
           <Table>
