@@ -84,11 +84,13 @@ export function DriveImg({ fileId, alt, className, imgClassName, endpoint }: { f
             </Button>
             <span className="text-xs text-muted-foreground tabular-nums">{Math.round(scale * 100)}%</span>
           </div>
-          <div className="max-h-[70vh] overflow-auto rounded border bg-muted/30">
+          {/* dvh bukan vh: di Chrome mobile vh = viewport tanpa address bar sehingga konten
+              lebih tinggi dari layar yang terlihat dan bagian bawah foto terpotong (Jack, 2026-12-09). */}
+          <div className="max-h-[60dvh] overflow-auto rounded border bg-muted/30">
             <img
               src={url} alt={alt ?? "Foto retur"}
               onClick={() => setScale(scale > 1 ? 1 : 2.5)}
-              className={`block max-w-none ${scale > 1 ? "cursor-zoom-out" : "w-full max-h-[70vh] object-contain cursor-zoom-in"}`}
+              className={`block max-w-none ${scale > 1 ? "cursor-zoom-out" : "w-full max-h-[60dvh] object-contain cursor-zoom-in"}`}
               style={scale > 1 ? { width: `${scale * 100}%` } : undefined}
             />
           </div>
