@@ -1845,6 +1845,40 @@ router.post("/retur/:id/ba-inspeksi", async (req, res): Promise<void> => {
   res.json({ ok: true, id, baInspeksi: merged });
 });
 
+// ─── GET /api/retur/:id/ba-inspeksi/download?fileId= — stream PDF BA Inspeksi ──────
+// Bytes di-stream lewat API (service account Drive) supaya pengunduh TIDAK diarahkan
+// ke akun Google. Gerbang server-side: hanya gudang/pengawas pemilik, dokumen harus
+// TUG DIPARAF, dan fileId harus ada di daftar ba_inspeksi dokumen ini.
+router.get("/retur/:id/ba-inspeksi/download", async (req, res): Promise<void> => {
+  const actor = await requireReturUser(req, res);
+  if (!actor) return;
+  const id = Number(req.params.id);
+  const fileId = typeof req.query.fileId === "string" ? req.query.fileId.trim() : "";
+  if (!Number.isInteger(id) || !fileId) { res.status(400).json({ error: "Parameter tidak valid" }); return; }
+  const doc = await pool.query(
+    "SELECT pengawas_id, paraf_gudang, ba_inspeksi FROM retur_dokumen WHERE id = $1",
+    [id],
+  );
+  if (doc.rows.length === 0) { res.status(404).json({ error: "Dokumen retur tidak ditemukan" }); return; }
+  const row = doc.rows[0] as { pengawas_id: number; paraf_gudang: unknown; ba_inspeksi: unknown };
+  const isGudang = actor.role === "master" || actor.menuAccess.includes("retur:gudang");
+  if (!isGudang && row.pengawas_id !== actor.id) { res.status(403).json({ error: "Anda tidak berhak mengunduh dokumen ini" }); return; }
+  if (!row.paraf_gudang) { res.status(403).json({ error: "Unduh BA Inspeksi hanya setelah TUG DIPARAF" }); return; }
+  const list = Array.isArray(row.ba_inspeksi) ? (row.ba_inspeksi as LampiranFile[]) : [];
+  const entry = list.find((f) => f.fileId === fileId);
+  if (!entry) { res.status(404).json({ error: "File BA Inspeksi tidak ditemukan pada dokumen ini" }); return; }
+  try {
+    const { contentType, buffer } = await downloadReturFile(fileId);
+    const safeName = (entry.name || `BA-Inspeksi-${id}.pdf`).replace(/["\\]/g, "_");
+    res.setHeader("Content-Type", contentType || "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename=\"${safeName}\"`);
+    res.send(buffer);
+  } catch (err: unknown) {
+    logger.error({ err, docId: id, fileId }, "Retur: stream BA Inspeksi gagal");
+    res.status(502).json({ error: "Gagal mengambil file BA Inspeksi dari Google Drive" });
+  }
+});
+
 // ─── GET /api/retur/pengawas (gudang/master) — daftar pengawas utk filter riwayat ──
 router.get("/retur/pengawas", async (req, res): Promise<void> => {
   const actor = await requireGudang(req, res);

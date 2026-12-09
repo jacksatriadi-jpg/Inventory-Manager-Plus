@@ -39,7 +39,7 @@ import type { FormDefinition } from "./shared";
 import {
   hasilDisplay, ReturDetail, ReturDokumen, ReturTemplateItem,
   KEPUTUSAN_BADGE, KEPUTUSAN_LABEL, Keputusan,
-  downloadBlob, fetchReturFile, fmtTanggal, isReturGudang, notifyReturChanged, readFileCompressed, returApi,
+  authHeaders, downloadBlob, fetchReturFile, fmtTanggal, isReturGudang, notifyReturChanged, readFileCompressed, returApi,
 } from "./shared";
 
 interface DocFiles {
@@ -653,15 +653,26 @@ export function RiwayatTab() {
       return;
     }
     let n = 0;
+    let gagal = 0;
     for (const d of eligible) {
       for (const f of d.baInspeksi ?? []) {
-        setTimeout(() => {
-          const a = document.createElement("a");
-          a.href = `https://drive.google.com/uc?export=download&id=${f.fileId}`;
-          a.download = f.name || `BA-Inspeksi-${d.id}.pdf`;
-          a.target = "_blank"; a.rel = "noreferrer";
-          document.body.appendChild(a); a.click(); a.remove();
-        }, n * 350);
+        // Stream lewat API kami (bukan link drive.google.com) — tanpa login Google,
+        // dan nama file asli dipaksa lewat Content-Disposition server.
+        void (async () => {
+          try {
+            const resp = await fetch(`/api/retur/${d.id}/ba-inspeksi/download?fileId=${encodeURIComponent(f.fileId)}`, {
+              headers: authHeaders(),
+            });
+            if (!resp.ok) { gagal++; return; }
+            const blob = await resp.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = f.name || `BA-Inspeksi-${d.id}.pdf`;
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 30_000);
+          } catch { gagal++; }
+        })();
         n++;
       }
     }
