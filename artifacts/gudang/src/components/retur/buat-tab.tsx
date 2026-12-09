@@ -810,9 +810,12 @@ export function BuatTab({ editDokId = null }: { editDokId?: number | null } = {}
               </Card>
             ))}
 
-            <Button variant="outline" onClick={() => addUnit(gi)} disabled={!g.materialId}>
-              <Plus className="h-4 w-4 mr-2" /> {g.samplingMode ? "Tambah Unit Contoh" : "Tambah Unit"}{groups.length > 1 && g.materialId ? ` — ${nameOf(g.materialId)}` : ""}
-            </Button>
+            {/* Material sampling: cukup SATU unit contoh — tombol tambah unit disembunyikan. */}
+            {!g.samplingMode && (
+              <Button variant="outline" onClick={() => addUnit(gi)} disabled={!g.materialId}>
+                <Plus className="h-4 w-4 mr-2" /> {"Tambah Unit"}{groups.length > 1 && g.materialId ? ` — ${nameOf(g.materialId)}` : ""}
+              </Button>
+            )}
           </div>
         );
       })}
