@@ -31,7 +31,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import { useAuth } from "@/lib/auth";
-import { Ban, Camera, CheckCircle2, ClipboardList, Download, Eye, FileSpreadsheet, FileText, FileUp, Loader2, Paperclip, Pencil, Printer, QrCode, Search, Stamp, Trash2 } from "lucide-react";
+import { Ban, Camera, CheckCircle2, ClipboardList, Download, Eye, FileSpreadsheet, FileText, FileUp, ImagePlus, Loader2, Paperclip, Pencil, Printer, QrCode, Search, Stamp, Trash2 } from "lucide-react";
 import { DriveImg } from "./drive-img";
 import { buildFormWorkbook, buildMultiFormWorkbook, formFilename, type FormWorkbookEntry } from "./form-xlsx";
 import { generateTugStikerHtml, printTugStiker } from "@/lib/print-label";
@@ -94,6 +94,7 @@ export function RiwayatTab() {
   const isMaster = user?.role === "master";
   // Unggah ulang foto TUG10 (tandatangan lengkap) — pembuat dokumen atau master.
   const tug10ReuploadTarget = useRef<number | null>(null);
+  const tug10ReuploadCamRef = useRef<HTMLInputElement | null>(null); // ambil langsung dari kamera device
   // BA Inspeksi: verifikator upload PDF kapan saja; pengawas unduh hanya bila TUG DIPARAF.
   const baFileRef = useRef<HTMLInputElement | null>(null);
   const [baBusy, setBaBusy] = useState(false);
@@ -830,11 +831,20 @@ export function RiwayatTab() {
                         <Button
                           size="sm" variant="ghost" className="h-7 w-7 shrink-0"
                           disabled={tug10Busy === d.id}
-                          onClick={() => { tug10ReuploadTarget.current = d.id; tug10ReuploadInputRef.current?.click(); }}
-                          aria-label={`Unggah ulang foto TUG10 dokumen ${d.id}`}
-                          title="Unggah ulang foto TUG10 (tandatangan lengkap)"
+                          onClick={() => { tug10ReuploadTarget.current = d.id; tug10ReuploadCamRef.current?.click(); }}
+                          aria-label={`Ambil foto TUG10 dokumen ${d.id} dari kamera`}
+                          title="Ambil foto TUG10 langsung dari kamera (tandatangan lengkap)"
                         >
                           {tug10Busy === d.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Camera className="h-3.5 w-3.5" />}
+                        </Button>
+                        <Button
+                          size="sm" variant="ghost" className="h-7 w-7 shrink-0"
+                          disabled={tug10Busy === d.id}
+                          onClick={() => { tug10ReuploadTarget.current = d.id; tug10ReuploadInputRef.current?.click(); }}
+                          aria-label={`Unggah ulang foto TUG10 dokumen ${d.id} dari galeri`}
+                          title="Pilih foto TUG10 dari galeri device"
+                        >
+                          <ImagePlus className="h-3.5 w-3.5" />
                         </Button>
                       )}
                       <Button
@@ -976,7 +986,15 @@ export function RiwayatTab() {
       doc={editDoc}
       onClose={(saved) => { setEditDoc(null); if (saved) { notifyReturChanged(); loadDocs(); } }}
     />
-    {/* Input tersembunyi — pilihan file untuk unggah ulang foto TUG10. */}
+    {/* Input tersembunyi — unggah ulang foto TUG10: langsung dari kamera (capture) atau galeri. */}
+    <input
+      ref={tug10ReuploadCamRef}
+      type="file"
+      accept="image/*"
+      capture="environment"
+      className="hidden"
+      onChange={(e) => void onTug10ReuploadFile(e)}
+    />
     <input
       ref={tug10ReuploadInputRef}
       type="file"
