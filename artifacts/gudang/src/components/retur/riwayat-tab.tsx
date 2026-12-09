@@ -832,6 +832,11 @@ export function RiwayatTab() {
                         <Badge className="mt-1 bg-emerald-600 text-white hover:bg-emerald-600 border-0" title="TUG.10 sudah diparaf petugas gudang — material sudah dicek dan difoto">TUG DIPARAF</Badge>
                       </div>
                     )}
+                    {(d.baInspeksi?.length ?? 0) > 0 && (
+                      <div>
+                        <Badge className="mt-1 bg-blue-600 text-white hover:bg-blue-600 border-0" title={`${d.baInspeksi.length} file BA Inspeksi sudah diunggah verifikator`}>BA TERUNGGAH</Badge>
+                      </div>
+                    )}
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
                     {fmtTanggal(d.completedAt)}
