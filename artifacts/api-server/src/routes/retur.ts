@@ -284,6 +284,7 @@ interface ReturDetail {
   completedAt: string | null;
   rejectAlasan: string | null; // diverifikasi-DITOLAK untuk koreksi oleh gudang
   rejectedAt: string | null;
+  baInspeksi: LampiranFile[]; // PDF BA Inspeksi dari verifikator (tersedia bila TUG DIPARAF)
   units: ReturUnitDetail[];
 }
 
@@ -324,6 +325,7 @@ interface DocJoinedRow {
   lampiran: unknown;
   reject_alasan: string | null;
   rejected_at: Date | null;
+  ba_inspeksi: unknown;
   pengawas_id: number;
   pengawas_name: string;
   pengawas_company: string | null;
@@ -368,7 +370,7 @@ async function buildReturDetail(dokumenId: number): Promise<ReturDetail | null> 
             d.tug10_file_id, d.tug10_link, d.catatan, d.gudang_catatan, d.nomor_inspeksi,
             d.pengawas_id, p.username AS pengawas_name, p.company_name AS pengawas_company,
             d.gudang_id, g.username AS gudang_name, g.company_name AS gudang_company,
-            d.created_at, d.checked_at, d.completed_at, d.paraf_gudang, d.reject_alasan, d.rejected_at
+            d.created_at, d.checked_at, d.completed_at, d.paraf_gudang, d.reject_alasan, d.rejected_at, d.ba_inspeksi
      FROM retur_dokumen d
      LEFT JOIN materials m ON m.id = d.material_id
      JOIN users p ON p.id = d.pengawas_id
@@ -464,6 +466,7 @@ async function buildReturDetail(dokumenId: number): Promise<ReturDetail | null> 
     completedAt: d.completed_at ? new Date(d.completed_at).toISOString() : null,
     rejectAlasan: d.reject_alasan ?? null,
     rejectedAt: d.rejected_at ? new Date(d.rejected_at).toISOString() : null,
+    baInspeksi: Array.isArray(d.ba_inspeksi) ? (d.ba_inspeksi as LampiranFile[]) : [],
     units,
   };
 }
@@ -1576,7 +1579,7 @@ router.get("/retur", async (req, res): Promise<void> => {
              WHERE dm.dokumen_id = d.id) AS materials,
             (SELECT array_agg(DISTINCT u.keputusan) FROM retur_unit u
               WHERE u.dokumen_id = d.id AND u.keputusan IS NOT NULL) AS keputusan_values,
-            d.created_at, d.checked_at, d.completed_at, d.paraf_gudang, d.reject_alasan, d.rejected_at
+            d.created_at, d.checked_at, d.completed_at, d.paraf_gudang, d.reject_alasan, d.rejected_at, d.ba_inspeksi
      FROM retur_dokumen d
      LEFT JOIN materials m ON m.id = d.material_id
      JOIN users p ON p.id = d.pengawas_id
@@ -1617,6 +1620,7 @@ router.get("/retur", async (req, res): Promise<void> => {
       completedAt: d.completed_at ? new Date(d.completed_at).toISOString() : null,
       rejectAlasan: d.reject_alasan ?? null,
       rejectedAt: d.rejected_at ? new Date(d.rejected_at).toISOString() : null,
+      baInspeksi: Array.isArray(d.ba_inspeksi) ? (d.ba_inspeksi as LampiranFile[]) : [],
     })),
   );
 });
@@ -1784,6 +1788,58 @@ router.put("/retur/:id/paraf", async (req, res): Promise<void> => {
   );
   if (upd.rows.length === 0) { res.status(404).json({ error: "Dokumen retur tidak ditemukan" }); return; }
   res.json({ ok: true, id, parafGudang: (upd.rows[0] as { paraf_gudang: boolean }).paraf_gudang });
+});
+
+// ─── POST /api/retur/:id/ba-inspeksi (gudang/master) — unggah PDF Berita Acara Inspeksi ──
+// Verifikator dapat mengunggah KAPAN SAJA (tidak menunggu paraf). Multi-file diperbolehkan
+// (tiap material punya BA sendiri). File di-append ke kolom ba_inspeksi; pengunduh (pengawas)
+// baru boleh mengunduh setelah TUG DIPARAF (gerbang di sisi FE).
+router.post("/retur/:id/ba-inspeksi", async (req, res): Promise<void> => {
+  const actor = await requireGudang(req, res);
+  if (!actor) return;
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) { res.status(400).json({ error: "ID tidak valid" }); return; }
+  const filesRaw = bodyObject(req).files;
+  if (!Array.isArray(filesRaw) || filesRaw.length === 0) { res.status(400).json({ error: "Pilih minimal satu file PDF" }); return; }
+  if (filesRaw.length > 10) { res.status(400).json({ error: "Maksimal 10 file per unggahan" }); return; }
+  const inputs: { name: string; dataUrl: string }[] = [];
+  for (const raw of filesRaw) {
+    const lf = raw as Record<string, unknown>;
+    const name = typeof lf.name === "string" && lf.name.trim() ? lf.name.trim().slice(0, 120) : "BA-Inspeksi.pdf";
+    const dataUrl = typeof lf.dataUrl === "string" ? lf.dataUrl : "";
+    if (!/^data:application\/pdf;base64,/i.test(dataUrl)) { res.status(400).json({ error: `File "${name}" harus PDF` }); return; }
+    if (dataUrl.length > 15_000_000) { res.status(400).json({ error: `File "${name}" maksimal ±11 MB` }); return; }
+    inputs.push({ name, dataUrl });
+  }
+  const doc = await pool.query("SELECT id, folder_file_id, pengawas_id, ba_inspeksi FROM retur_dokumen WHERE id = $1", [id]);
+  if (doc.rows.length === 0) { res.status(404).json({ error: "Dokumen retur tidak ditemukan" }); return; }
+  const row = doc.rows[0] as { id: number; folder_file_id: string | null; pengawas_id: number; ba_inspeksi: unknown };
+  const drive = await getReturDriveStatus();
+  if (!drive.connected) { res.status(400).json({ error: DRIVE_NOT_CONNECTED_MSG }); return; }
+  const folderId = row.folder_file_id ?? (await ensureReturFolder());
+  const uploaded: LampiranFile[] = [];
+  try {
+    for (const inp of inputs) {
+      const up = await uploadReturDataUrl(inp.dataUrl, `BA-Inspeksi-${sanitizeFolderName(inp.name)}-${Date.now()}`, folderId);
+      uploaded.push({ name: inp.name, fileId: up.fileId, webViewLink: up.webViewLink });
+    }
+  } catch (err) {
+    logger.error({ err, docId: id }, "Retur: upload BA Inspeksi gagal");
+    res.status(502).json({ error: "Gagal mengunggah BA Inspeksi ke Google Drive" }); return;
+  }
+  const prev = Array.isArray(row.ba_inspeksi) ? (row.ba_inspeksi as LampiranFile[]) : [];
+  const merged = [...prev, ...uploaded];
+  await pool.query("UPDATE retur_dokumen SET ba_inspeksi = $1::jsonb WHERE id = $2", [JSON.stringify(merged), id]);
+  const message = `BA Inspeksi diunggah oleh ${actor.username} untuk Retur #${id} (${uploaded.length} file).`;
+  await pool.query(
+    `INSERT INTO retur_notifikasi (user_id, dokumen_id, message)
+     SELECT u.id, $1, $2 FROM users u
+     WHERE (u.id = $3 OR ((u.role = 'master' OR u.menu_access @> '["retur:gudang"]'::jsonb) AND u.id <> $4))
+     GROUP BY u.id`,
+    [id, message, row.pengawas_id, actor.id],
+  );
+  logger.info({ docId: id, actor: actor.username, count: uploaded.length }, "Retur: BA Inspeksi diunggah");
+  res.json({ ok: true, id, baInspeksi: merged });
 });
 
 // ─── GET /api/retur/:id — detail penuh (gudang ATAU pengawas pemilik) ───────────

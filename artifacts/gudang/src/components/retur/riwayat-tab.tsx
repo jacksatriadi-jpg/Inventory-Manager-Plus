@@ -31,7 +31,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import { useAuth } from "@/lib/auth";
-import { Ban, Camera, CheckCircle2, ClipboardList, Download, Eye, FileSpreadsheet, FileText, Loader2, Paperclip, Pencil, Printer, QrCode, Search, Stamp, Trash2 } from "lucide-react";
+import { Ban, Camera, CheckCircle2, ClipboardList, Download, Eye, FileSpreadsheet, FileText, FileUp, Loader2, Paperclip, Pencil, Printer, QrCode, Search, Stamp, Trash2 } from "lucide-react";
 import { DriveImg } from "./drive-img";
 import { buildFormWorkbook, buildMultiFormWorkbook, formFilename, type FormWorkbookEntry } from "./form-xlsx";
 import { generateTugStikerHtml, printTugStiker } from "@/lib/print-label";
@@ -94,6 +94,9 @@ export function RiwayatTab() {
   const isMaster = user?.role === "master";
   // Unggah ulang foto TUG10 (tandatangan lengkap) — pembuat dokumen atau master.
   const tug10ReuploadTarget = useRef<number | null>(null);
+  // BA Inspeksi: verifikator upload PDF kapan saja; pengawas unduh hanya bila TUG DIPARAF.
+  const baFileRef = useRef<HTMLInputElement | null>(null);
+  const [baBusy, setBaBusy] = useState(false);
   const tug10ReuploadInputRef = useRef<HTMLInputElement | null>(null);
   const [tug10Busy, setTug10Busy] = useState<number | null>(null);
   // Lihat angka/isian yang diinput di form (form_data per unit) — dialog on-demand.
@@ -598,14 +601,75 @@ export function RiwayatTab() {
     }
   };
 
+  // ── BA INSPEKSI: verifikator (gudang) upload PDF kapan saja; pengawas unduh hanya bila TUG DIPARAF ──
+  const uploadBaInspeksi = async (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    const ids = docs.filter((d) => selected.has(d.id)).map((d) => d.id);
+    if (ids.length === 0) return;
+    const pdfs = files.filter((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
+    if (pdfs.length === 0) { toast({ title: "Pilih file PDF", description: "BA Inspeksi harus berformat PDF.", variant: "destructive" }); return; }
+    if (pdfs.length > 10) { toast({ title: "Maksimal 10 file per unggahan", variant: "destructive" }); return; }
+    setBaBusy(true);
+    let ok = 0;
+    for (const id of ids) {
+      try {
+        const payload = await Promise.all(pdfs.map((f) => new Promise<{ name: string; dataUrl: string }>((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => resolve({ name: f.name, dataUrl: String(r.result) });
+          r.onerror = () => reject(new Error(`Gagal membaca ${f.name}`));
+          r.readAsDataURL(f);
+        })));
+        await returApi(`/${id}/ba-inspeksi`, { method: "POST", body: JSON.stringify({ files: payload }) });
+        ok++;
+      } catch (err) {
+        toast({ title: `Gagal upload BA ke dokumen #${id}`, description: (err as Error).message, variant: "destructive" });
+      }
+    }
+    setBaBusy(false);
+    if (ok > 0) {
+      toast({ title: `BA Inspeksi terunggah ke ${ok} dokumen`, description: pdfs.length > 1 ? `${pdfs.length} file per dokumen.` : undefined });
+      notifyReturChanged(); loadDocs();
+    }
+  };
+  const downloadBaInspeksi = () => {
+    const chosen = docs.filter((d) => selected.has(d.id));
+    const eligible = chosen.filter((d) => d.parafGudang && (d.baInspeksi?.length ?? 0) > 0);
+    if (eligible.length === 0) {
+      toast({ title: "Belum ada BA Inspeksi yang bisa diunduh",
+        description: "Dokumen harus sudah ditandai TUG DIPARAF dan BA sudah diunggah verifikator.", variant: "destructive" });
+      return;
+    }
+    let n = 0;
+    for (const d of eligible) {
+      for (const f of d.baInspeksi ?? []) {
+        setTimeout(() => {
+          const a = document.createElement("a");
+          a.href = `https://drive.google.com/uc?export=download&id=${f.fileId}`;
+          a.download = f.name || `BA-Inspeksi-${d.id}.pdf`;
+          a.target = "_blank"; a.rel = "noreferrer";
+          document.body.appendChild(a); a.click(); a.remove();
+        }, n * 350);
+        n++;
+      }
+    }
+    toast({ title: `Mengunduh ${n} BA Inspeksi dari ${eligible.length} dokumen` });
+  };
+
   return (
     <>
+    <input ref={baFileRef} type="file" accept="application/pdf,.pdf" multiple className="hidden" onChange={uploadBaInspeksi} />
     <Card>
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0">
         <CardTitle className="text-base flex items-center gap-2"><CheckCircle2 className="h-4 w-4" /> {gudangView ? `Dokumen selesai (${docs.length})` : `Dokumen retur saya (${docs.length})`}</CardTitle>
         <div className="flex items-center gap-2">
           {gudangView && (
             <>
+              <Button size="sm" variant="outline" onClick={() => baFileRef.current?.click()}
+                disabled={baBusy || exporting !== null || selected.size === 0} title="Unggah PDF Berita Acara Inspeksi ke dokumen terpilih (boleh banyak file, satu per material)">
+                {baBusy ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <FileUp className="h-4 w-4 mr-2" />}
+                Upload BA Inspeksi
+              </Button>
               <Button size="sm" variant="outline" onClick={exportExcel} disabled={exporting !== null || selected.size === 0}>
                 {exporting === "excel" ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <FileSpreadsheet className="h-4 w-4 mr-2" />}
                 Export Excel
@@ -619,6 +683,10 @@ export function RiwayatTab() {
           <Button size="sm" variant="secondary" onClick={printFormulir} disabled={exporting !== null || selected.size === 0}>
             {exporting === "form" ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Printer className="h-4 w-4 mr-2" />}
             Cetak Formulir
+          </Button>
+          <Button size="sm" variant="outline" onClick={downloadBaInspeksi} disabled={selected.size === 0} title="Unduh BA Inspeksi dokumen terpilih — hanya untuk dokumen TUG DIPARAF yang BA-nya sudah diunggah">
+            <Download className="h-4 w-4 mr-2" />
+            Unduh BA Inspeksi
           </Button>
         </div>
       </CardHeader>

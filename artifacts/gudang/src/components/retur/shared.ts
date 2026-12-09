@@ -60,6 +60,7 @@ export interface ReturDokumen {
   checkedAt: string | null; // null pada dokumen intake
   rejectAlasan?: string | null; // diverifikasi-DITOLAK untuk koreksi oleh gudang
   rejectedAt?: string | null;
+  baInspeksi?: LampiranFile[]; // PDF BA Inspeksi dari verifikator; unduh hanya boleh bila parafGudang
   parafGudang?: boolean; // TUG.10 sudah di-paraf petugas gudang (ciri fisik diterima)
   completedAt: string | null;
 }

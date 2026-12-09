@@ -320,6 +320,9 @@ async function setupDatabase() {
     // pengawas memperbaiki; flag dibersihkan saat dokumen disimpan ulang). NULL = tidak ditolak.
     await pool.query(`ALTER TABLE retur_dokumen ADD COLUMN IF NOT EXISTS reject_alasan TEXT;`);
     await pool.query(`ALTER TABLE retur_dokumen ADD COLUMN IF NOT EXISTS rejected_at TIMESTAMPTZ;`);
+    // ba_inspeksi: daftar PDF Berita Acara Inspeksi yang diunggah verifikator setelah TUG diparaf.
+    // Bentuk array [{name, fileId, webViewLink}] — boleh >1 file (satu per material).
+    await pool.query(`ALTER TABLE retur_dokumen ADD COLUMN IF NOT EXISTS ba_inspeksi JSONB NOT NULL DEFAULT '[]'::jsonb;`);
     // nomor_inspeksi per material: diisi master dari Riwayat setelah verifikasi.
     await pool.query(`ALTER TABLE retur_dokumen_material ADD COLUMN IF NOT EXISTS nomor_inspeksi TEXT;`);
     // Backfill: dokumen lama (1 material) punya nilai dokumen-level — pindahkan ke junction row agar nilai lama ikut tampil.
