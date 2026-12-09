@@ -684,8 +684,8 @@ export function RiwayatTab() {
     <input ref={baFileRef} type="file" accept="application/pdf,.pdf" multiple className="hidden" onChange={uploadBaInspeksi} />
     <Card>
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0">
-        <CardTitle className="text-base flex items-center gap-2"><CheckCircle2 className="h-4 w-4" /> {gudangView ? `Dokumen selesai (${docs.length})` : `Dokumen retur saya (${docs.length})`}</CardTitle>
-        <div className="flex items-center gap-2">
+        <CardTitle className="text-base flex items-center gap-2"><CheckCircle2 className="h-4 w-4 shrink-0" /> {gudangView ? `Dokumen selesai (${docs.length})` : `Dokumen retur saya (${docs.length})`}</CardTitle>
+        <div className="flex flex-wrap items-center gap-2">
           {gudangView && (
             <>
               <Button size="sm" variant="outline" onClick={() => baFileRef.current?.click()}
@@ -721,7 +721,7 @@ export function RiwayatTab() {
           </div>
           {gudangView && (
             <Select value={keputusanF} onValueChange={(v) => setKeputusanF(v as "semua" | Keputusan)} >
-              <SelectTrigger className="h-8 w-[calc(50%-4px)] md:w-52 text-sm"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="h-8 w-full md:w-52 text-sm"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="semua">Semua keputusan</SelectItem>
                 <SelectItem value="layak_pakai">Layak Pakai (Standby)</SelectItem>
@@ -730,7 +730,7 @@ export function RiwayatTab() {
             </Select>
           )}
           <Select value={statusF || "all"} onValueChange={(v) => setStatusF(v === "intake" ? "intake" : "")}>
-            <SelectTrigger className="h-8 w-[calc(50%-4px)] md:w-52 text-sm"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="h-8 w-full md:w-52 text-sm"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">{gudangView ? "Semua dokumen selesai" : "Semua dokumen saya"}</SelectItem>
               <SelectItem value="intake">Intake — belum lengkap</SelectItem>
@@ -738,7 +738,7 @@ export function RiwayatTab() {
           </Select>
           {gudangView && (
             <Select value={String(pengawasF)} onValueChange={(v) => setPengawasF(Number(v))}>
-              <SelectTrigger className="h-8 w-[calc(50%-4px)] md:w-52 text-sm"><SelectValue placeholder="Semua pengawas" /></SelectTrigger>
+              <SelectTrigger className="h-8 w-full md:w-52 text-sm"><SelectValue placeholder="Semua pengawas" /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="0">Semua pengawas</SelectItem>
                 {pengawasList.map((p) => (
