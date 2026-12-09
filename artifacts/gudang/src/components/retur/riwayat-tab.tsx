@@ -834,7 +834,7 @@ export function RiwayatTab() {
                     )}
                     {(d.baInspeksi?.length ?? 0) > 0 && (
                       <div>
-                        <Badge className="mt-1 bg-blue-600 text-white hover:bg-blue-600 border-0" title={`${(d.baInspeksi?.length ?? 0)} file BA Inspeksi sudah diunggah verifikator`}>BA TERUNGGAH</Badge>
+                        <Badge className="mt-1 bg-blue-600 text-white hover:bg-blue-600 border-0 text-[10px] px-1.5 py-0" title={`${(d.baInspeksi?.length ?? 0)} file BA Inspeksi sudah diunggah verifikator`}>BA INSPEKSI TERUPLOAD</Badge>
                       </div>
                     )}
                   </TableCell>
