@@ -848,6 +848,11 @@ export function RiwayatTab() {
                         <Badge className="mt-1 bg-blue-600 text-white hover:bg-blue-600 border-0 text-[10px] px-1.5 py-0" title={`${(d.baInspeksi?.length ?? 0)} file BA Inspeksi sudah diunggah verifikator`}>BA INSPEKSI TERUPLOAD</Badge>
                       </div>
                     )}
+                    {d.parafGudang && (d.baInspeksi?.length ?? 0) === 0 && (
+                      <div>
+                        <Badge className="mt-1 bg-gray-100 text-gray-600 hover:bg-gray-100 border border-gray-300 text-[10px] px-1.5 py-0" title="TUG sudah diparaf tetapi BA Inspeksi belum diunggah oleh verifikator">BA INSPEKSI BELUM</Badge>
+                      </div>
+                    )}
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
                     {fmtTanggal(d.completedAt)}
