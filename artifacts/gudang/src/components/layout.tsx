@@ -198,7 +198,8 @@ export function Layout({ children }: LayoutProps) {
         )}
         <nav className="flex-1 overflow-y-auto p-4 space-y-1">
           {menuItems.map((item) => {
-            const isActive = location === item.href || location.startsWith(`${item.href}/`);
+            // "/" (Dashboard) harus dicek exact — startsWith("/") cocok ke semua rute
+            const isActive = item.href === "/" ? location === "/" : location === item.href || location.startsWith(`${item.href}/`);
             return (
               <Link 
                 key={item.href} 
@@ -266,7 +267,8 @@ export function Layout({ children }: LayoutProps) {
         {/* Mobile Nav */}
         <div className="md:hidden flex overflow-x-auto border-b bg-card">
           {menuItems.map((item) => {
-            const isActive = location === item.href || location.startsWith(`${item.href}/`);
+            // "/" (Dashboard) harus dicek exact — startsWith("/") cocok ke semua rute
+            const isActive = item.href === "/" ? location === "/" : location === item.href || location.startsWith(`${item.href}/`);
             return (
               <Link 
                 key={item.href} 

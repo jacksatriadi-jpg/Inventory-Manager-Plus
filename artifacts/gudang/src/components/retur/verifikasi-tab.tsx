@@ -542,13 +542,13 @@ export function VerifikasiTab({ initialDok }: { initialDok?: number | null }) {
             <p className="text-sm text-muted-foreground">Tidak ada dokumen retur yang menunggu verifikasi.</p>
           )
         ) : (
-          <Table className="min-w-[900px]">
+          <Table className="min-w-[780px]">
             <TableHeader>
               <TableRow>
                 <TableHead>#</TableHead>
                 <TableHead>No. Pengembalian</TableHead>
                 <TableHead>Material</TableHead>
-                <TableHead>Pengawas</TableHead>
+                <TableHead className="hidden md:table-cell">Pengawas</TableHead>
                 <TableHead>Unit</TableHead>
                 <TableHead>Cek pengawas</TableHead>
                 <TableHead></TableHead>
@@ -560,7 +560,7 @@ export function VerifikasiTab({ initialDok }: { initialDok?: number | null }) {
                   <TableCell className="font-mono">{d.id}</TableCell>
                   <TableCell className="font-mono text-xs" title={d.catatan || undefined}>{d.catatan || "-"}</TableCell>
                   <TableCell title={(d.materials ?? []).map((m) => matName(m)).join(", ")}>{(d.materials?.length ?? 0) > 1 ? `${matName(d.materials![0])} +${d.materials!.length - 1}` : matName({ name: d.materialName, code: d.materialCode })}</TableCell>
-                  <TableCell>{d.pengawasName ?? "-"}</TableCell>
+                  <TableCell className="hidden md:table-cell">{d.pengawasName ?? "-"}</TableCell>
                   <TableCell>{d.unitCount}</TableCell>
                   <TableCell className="text-xs text-muted-foreground">{fmtTanggal(d.checkedAt)}</TableCell>
                   <TableCell>

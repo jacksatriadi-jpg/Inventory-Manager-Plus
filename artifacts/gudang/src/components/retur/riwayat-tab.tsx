@@ -721,7 +721,7 @@ export function RiwayatTab() {
           </div>
           {gudangView && (
             <Select value={keputusanF} onValueChange={(v) => setKeputusanF(v as "semua" | Keputusan)} >
-              <SelectTrigger className="h-8 w-64 text-sm"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="h-8 w-[calc(50%-4px)] md:w-52 text-sm"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="semua">Semua keputusan</SelectItem>
                 <SelectItem value="layak_pakai">Layak Pakai (Standby)</SelectItem>
@@ -766,7 +766,7 @@ export function RiwayatTab() {
             <p className="text-sm text-muted-foreground">{q.trim() !== "" || keputusanF !== "semua" || statusF !== "" || pengawasF !== 0 ? "Tidak ada dokumen yang cocok dengan filter." : gudangView ? "Belum ada dokumen retur yang selesai diverifikasi." : 'Belum ada dokumen retur. Buat dokumen pada tab "Buat Retur" — setelah tersimpan, formulir inspeksi bisa dicetak di sini.'}</p>
           )
         ) : (
-          <Table className="min-w-[1100px]">
+          <Table className="min-w-[860px]">
             <TableHeader>
               <TableRow>
                 <TableHead className="w-10">
@@ -775,8 +775,8 @@ export function RiwayatTab() {
                 <TableHead>#</TableHead>
                 <TableHead>No. Pengembalian</TableHead>
                 <TableHead>Material</TableHead>
-                <TableHead>Pengawas</TableHead>
-                <TableHead>Gudang</TableHead>
+                <TableHead className="hidden md:table-cell">Pengawas</TableHead>
+                <TableHead className="hidden md:table-cell">Gudang</TableHead>
                 <TableHead>Unit</TableHead>
                 {gudangView ? <TableHead>Keputusan</TableHead> : <TableHead>Status</TableHead>}
                 <TableHead>Selesai</TableHead>
@@ -811,8 +811,8 @@ export function RiwayatTab() {
                     )}
                   </TableCell>
                   <TableCell title={(d.materials ?? []).map((m) => m.name).join(", ")}>{(d.materials?.length ?? 0) > 1 ? `${d.materials![0].name} +${d.materials!.length - 1}` : (d.materialName || <span className="text-xs text-muted-foreground">— belum ada material —</span>)}</TableCell>
-                  <TableCell>{d.pengawasName ?? "-"}</TableCell>
-                  <TableCell>{d.gudangName ?? "-"}</TableCell>
+                  <TableCell className="hidden md:table-cell">{d.pengawasName ?? "-"}</TableCell>
+                  <TableCell className="hidden md:table-cell">{d.gudangName ?? "-"}</TableCell>
                   <TableCell>
                     {d.jumlahUnit && d.jumlahUnit > d.unitCount ? `${d.jumlahUnit} unit (${d.unitCount} sampel)` : d.unitCount}
                     {d.lampiran && d.lampiran.length > 0 && (
