@@ -93,20 +93,20 @@ export default function Retur() {
 
       <Tabs value={tab} onValueChange={(t) => setLocation(`/retur?tab=${t}`)} className="w-full">
         <TabsList className={`h-auto md:h-12 w-full max-w-2xl flex md:grid ${cols} overflow-x-auto md:overflow-visible rounded-xl p-1 [&::-webkit-scrollbar]:hidden`}>
-          <TabsTrigger value="buat" className="shrink-0 whitespace-nowrap text-sm sm:text-base">
-            <ClipboardCheck className="w-4 h-4 mr-2" /> Buat Retur
+          <TabsTrigger value="buat" className="shrink-0 whitespace-nowrap px-2 md:px-4 text-xs sm:text-base">
+                       <ClipboardCheck className="hidden md:block w-4 h-4 mr-2" /> Buat Retur
           </TabsTrigger>
           {gudang && (
-            <TabsTrigger value="verifikasi" className="shrink-0 whitespace-nowrap text-sm sm:text-base">
-              <ShieldCheck className="w-4 h-4 mr-2" /> Verifikasi
+            <TabsTrigger value="verifikasi" className="shrink-0 whitespace-nowrap px-2 md:px-4 text-xs sm:text-base">
+              <ShieldCheck className="hidden md:block w-4 h-4 mr-2" /> Verifikasi
             </TabsTrigger>
           )}
-          <TabsTrigger value="riwayat" className="shrink-0 whitespace-nowrap text-sm sm:text-base">
-            <History className="w-4 h-4 mr-2" /> Riwayat
+          <TabsTrigger value="riwayat" className="shrink-0 whitespace-nowrap px-2 md:px-4 text-xs sm:text-base">
+                       <History className="hidden md:block w-4 h-4 mr-2" /> Riwayat
           </TabsTrigger>
           {master && (
-            <TabsTrigger value="pengaturan" className="shrink-0 whitespace-nowrap text-sm sm:text-base">
-              <Settings className="w-4 h-4 mr-2" /> Pengaturan
+            <TabsTrigger value="pengaturan" className="shrink-0 whitespace-nowrap px-2 md:px-4 text-xs sm:text-base">
+              <Settings className="hidden md:block w-4 h-4 mr-2" /> Pengaturan
             </TabsTrigger>
           )}
         </TabsList>
