@@ -267,19 +267,23 @@ export const compressImage = (dataUrl: string): Promise<string> => {
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, w, h);
     ctx.drawImage(img, 0, 0, w, h);
-    // GUARD (incident doc #127): beberapa sumber (HDR/HEIC/profil warna aneh) di-render
-    // canvas sebagai gambar nyaris seluruh hitam. Kalau outputnya hitam pekat, buang hasil
-    // canvas dan simpan file ASLI — arsip tetap terbaca walau tidak terkompres.
+    // GUARD (incident doc #127): beberapa sumber gagal di-render canvas (hasilnya datar
+    // — hitam saja, putih saja, atau warna solid uniform). Deteksi via probe 16x16:
+    // variance ~0 = render gagal -> buang hasil canvas, simpan file ASLI.
     const probe = document.createElement("canvas");
     probe.width = 16; probe.height = 16;
     const pctx = probe.getContext("2d");
     if (pctx) {
       pctx.drawImage(canvas, 0, 0, 16, 16);
       const pd = pctx.getImageData(0, 0, 16, 16).data;
-      let sum = 0;
-      for (let i = 0; i < pd.length; i += 4) sum += pd[i] + pd[i + 1] + pd[i + 2];
-      const mean = sum / ((pd.length / 4) * 3);
-      if (mean < 12) { resolve(dataUrl); return; }
+      let sum = 0, sumSq = 0, n = 0;
+      for (let i = 0; i < pd.length; i += 4) {
+        const l = pd[i] + pd[i + 1] + pd[i + 2];
+        sum += l; sumSq += l * l; n++;
+      }
+      const mean = sum / n;
+      const variance = sumSq / n - mean * mean;
+      if (variance < 100) { resolve(dataUrl); return; } // flat = render gagal
     }
     const out = canvas.toDataURL("image/jpeg", 0.72);
     resolve(out.length < dataUrl.length ? out : dataUrl);
