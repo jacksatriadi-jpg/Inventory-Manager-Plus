@@ -1545,11 +1545,21 @@ router.get("/retur", async (req, res): Promise<void> => {
   if (!isGudang) { args.push(actor.id); conds.push(`d.pengawas_id = $${args.length}`); }
   if (statusF) { args.push(statusF); conds.push(`d.status = $${args.length}`); }
   if (q) {
-    args.push(`%${q}%`);
-    // q juga mencari nomor TUG.10 (catatan) — QR stiker menghasilkan nomor yang di-search di riwayat.
-    conds.push(`(m.name ILIKE $${args.length} OR m.code ILIKE $${args.length} OR d.catatan ILIKE $${args.length}
+    // Pencarian partial & toleran spasi/tanda hubung: mengetik sebagian nomor TUG (mis. 4 digit
+    // terakhir) atau kode material tetap menemukan dokumen. Nomor dinormalisasi (spasi & '-' dibuang)
+    // di kedua sisi sehingga "5533-0261-2037-210" == "553302612037210" == "2037210".
+    const norm = q.replace(/[\s\-]+/g, "");
+    args.push(`%${norm}%`);
+    conds.push(`(REPLACE(REPLACE(m.name, ' ', ''), '-', '') ILIKE $${args.length}
+      OR REPLACE(REPLACE(m.code, ' ', ''), '-', '') ILIKE $${args.length}
+      OR REPLACE(REPLACE(coalesce(d.catatan, ''), ' ', ''), '-', '') ILIKE $${args.length}
+      OR REPLACE(REPLACE(coalesce(d.nomor_inspeksi, ''), ' ', ''), '-', '') ILIKE $${args.length}
       OR EXISTS (SELECT 1 FROM retur_dokumen_material dq JOIN materials m3 ON m3.id = dq.material_id
-                 WHERE dq.dokumen_id = d.id AND (m3.name ILIKE $${args.length} OR m3.code ILIKE $${args.length})))`);
+                 WHERE dq.dokumen_id = d.id AND (REPLACE(REPLACE(m3.name, ' ', ''), '-', '') ILIKE $${args.length} OR REPLACE(REPLACE(m3.code, ' ', ''), '-', '') ILIKE $${args.length})))`);
+    if (/^\d+$/.test(norm)) {
+      args.push(`${norm}`);
+      conds.push(`d.id::text LIKE $${args.length} || '%'`);
+    }
   }
   if (keputusanF) { args.push(keputusanF); conds.push(`EXISTS (SELECT 1 FROM retur_unit fu WHERE fu.dokumen_id = d.id AND fu.keputusan = $${args.length})`); }
 

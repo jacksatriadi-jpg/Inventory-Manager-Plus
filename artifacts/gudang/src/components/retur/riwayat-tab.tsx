@@ -626,7 +626,7 @@ export function RiwayatTab() {
         <div className="flex flex-wrap items-center gap-2 mb-4">
           <div className="relative">
             <Search className="h-4 w-4 absolute left-2.5 top-2.5 text-muted-foreground pointer-events-none" />
-            <Input className="h-8 w-64 pl-8 text-sm" placeholder="Cari material / nomor TUG..." value={q} onChange={(e) => setQ(e.target.value)} />
+            <Input className="h-8 w-64 pl-8 text-sm" placeholder="Cari material / nomor TUG / inspeksi (sebagian juga bisa)..." value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           {gudangView && (
             <Select value={keputusanF} onValueChange={(v) => setKeputusanF(v as "semua" | Keputusan)} >
