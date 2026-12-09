@@ -1550,16 +1550,18 @@ router.get("/retur", async (req, res): Promise<void> => {
     // di kedua sisi sehingga "5533-0261-2037-210" == "553302612037210" == "2037210".
     const norm = q.replace(/[\s\-]+/g, "");
     args.push(`%${norm}%`);
-    conds.push(`(REPLACE(REPLACE(m.name, ' ', ''), '-', '') ILIKE $${args.length}
+    let orCond = `(REPLACE(REPLACE(m.name, ' ', ''), '-', '') ILIKE $${args.length}
       OR REPLACE(REPLACE(m.code, ' ', ''), '-', '') ILIKE $${args.length}
       OR REPLACE(REPLACE(coalesce(d.catatan, ''), ' ', ''), '-', '') ILIKE $${args.length}
       OR REPLACE(REPLACE(coalesce(d.nomor_inspeksi, ''), ' ', ''), '-', '') ILIKE $${args.length}
       OR EXISTS (SELECT 1 FROM retur_dokumen_material dq JOIN materials m3 ON m3.id = dq.material_id
-                 WHERE dq.dokumen_id = d.id AND (REPLACE(REPLACE(m3.name, ' ', ''), '-', '') ILIKE $${args.length} OR REPLACE(REPLACE(m3.code, ' ', ''), '-', '') ILIKE $${args.length})))`);
+                 WHERE dq.dokumen_id = d.id AND (REPLACE(REPLACE(m3.name, ' ', ''), '-', '') ILIKE $${args.length} OR REPLACE(REPLACE(m3.code, ' ', ''), '-', '') ILIKE $${args.length})))`;
     if (/^\d+$/.test(norm)) {
+      // q angka: juga cocokkan ID dokumen dengan awalan (bagian dari OR, BUKAN AND terpisah).
       args.push(`${norm}`);
-      conds.push(`d.id::text LIKE $${args.length} || '%'`);
+      orCond += ` OR d.id::text LIKE $${args.length} || '%'`;
     }
+    conds.push(`(${orCond})`);
   }
   if (keputusanF) { args.push(keputusanF); conds.push(`EXISTS (SELECT 1 FROM retur_unit fu WHERE fu.dokumen_id = d.id AND fu.keputusan = $${args.length})`); }
 
