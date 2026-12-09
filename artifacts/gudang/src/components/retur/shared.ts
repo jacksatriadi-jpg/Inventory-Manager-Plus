@@ -293,13 +293,57 @@ export const compressImage = (dataUrl: string): Promise<string> => {
   return promise;
 };
 
-export const readFileCompressed = (file: File): Promise<string> => {
-  const { promise, resolve, reject } = Promise.withResolvers<string>();
-  const reader = new FileReader();
-  reader.onload = async () => resolve(await compressImage(reader.result as string));
-  reader.onerror = () => reject(new Error("Gagal membaca file gambar"));
-  reader.readAsDataURL(file);
-  return promise;
+// Baca file jadi dataURL lalu kompres (max sisi 1280px, JPEG q0.72 — cukup terbaca utk
+// arsip, ringan utk upload Drive). Decode via createImageBitmap (path modern, tahan terhadap
+// foto besar / ICC profile yang pada beberapa browser gagal di-render lewat <img> — incident
+// doc #127: hasil canvas datar hitam/putih). Fallback ke path <img> lalu ke bytes asli.
+export const readFileCompressed = async (file: File): Promise<string> => {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(new Error("Gagal membaca file gambar"));
+    r.readAsDataURL(file);
+  });
+  const MAX = 1280;
+  const finishFromCanvas = (canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D | null): string => {
+    if (!ctx) return dataUrl;
+    // GUARD: hasil datar (hitam/putih/solid uniform) = render gagal -> pakai file asli.
+    const probe = document.createElement("canvas");
+    probe.width = 16; probe.height = 16;
+    const pctx = probe.getContext("2d");
+    if (pctx) {
+      pctx.drawImage(canvas, 0, 0, 16, 16);
+      const pd = pctx.getImageData(0, 0, 16, 16).data;
+      let sum = 0, sumSq = 0, n = 0;
+      for (let i = 0; i < pd.length; i += 4) {
+        const l = pd[i] + pd[i + 1] + pd[i + 2];
+        sum += l; sumSq += l * l; n++;
+      }
+      const variance = sumSq / n - (sum / n) * (sum / n);
+      if (variance < 100) return dataUrl;
+    }
+    const out = canvas.toDataURL("image/jpeg", 0.72);
+    return out.length < dataUrl.length ? out : dataUrl;
+  };
+  const drawTo = (src: CanvasImageSource, w0: number, h0: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D | null } => {
+    let w = w0, h = h0;
+    if (Math.max(w, h) > MAX) { const s = MAX / Math.max(w, h); w = Math.round(w * s); h = Math.round(h * s); }
+    const canvas = document.createElement("canvas");
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (ctx) { ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, w, h); ctx.drawImage(src, 0, 0, w, h); }
+    return { canvas, ctx };
+  };
+  try {
+    const bmp = await createImageBitmap(file, { colorSpaceConversion: "default" });
+    const { canvas, ctx } = drawTo(bmp, bmp.width, bmp.height);
+    bmp.close();
+    return finishFromCanvas(canvas, ctx);
+  } catch {
+    // createImageBitmap tidak tersedia/gagal -> path <img> lama (dengan guard yang sama);
+    // bila masih gagal, bytes asli yang dipakai.
+    return await compressImage(dataUrl);
+  }
 };
 
 export function downloadBlob(blob: Blob, filename: string): void {
