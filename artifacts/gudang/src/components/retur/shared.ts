@@ -263,7 +263,24 @@ export const compressImage = (dataUrl: string): Promise<string> => {
     canvas.width = w; canvas.height = h;
     const ctx = canvas.getContext("2d");
     if (!ctx) { resolve(dataUrl); return; }
+    // Latar putih: PNG transparan jangan dikonversi jadi hitam.
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, w, h);
     ctx.drawImage(img, 0, 0, w, h);
+    // GUARD (incident doc #127): beberapa sumber (HDR/HEIC/profil warna aneh) di-render
+    // canvas sebagai gambar nyaris seluruh hitam. Kalau outputnya hitam pekat, buang hasil
+    // canvas dan simpan file ASLI — arsip tetap terbaca walau tidak terkompres.
+    const probe = document.createElement("canvas");
+    probe.width = 16; probe.height = 16;
+    const pctx = probe.getContext("2d");
+    if (pctx) {
+      pctx.drawImage(canvas, 0, 0, 16, 16);
+      const pd = pctx.getImageData(0, 0, 16, 16).data;
+      let sum = 0;
+      for (let i = 0; i < pd.length; i += 4) sum += pd[i] + pd[i + 1] + pd[i + 2];
+      const mean = sum / ((pd.length / 4) * 3);
+      if (mean < 12) { resolve(dataUrl); return; }
+    }
     const out = canvas.toDataURL("image/jpeg", 0.72);
     resolve(out.length < dataUrl.length ? out : dataUrl);
   };
