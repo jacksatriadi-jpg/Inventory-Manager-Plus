@@ -287,6 +287,30 @@ export async function uploadReturDataUrl(
   };
 }
 
+// Upload Buffer bytes langsung ke Drive — dipakai alur chunked (resumable) untuk file BA besar,
+// menghindari round-trip base64 yang makan RAM 2x di server.
+export async function uploadReturBuffer(
+  buffer: Buffer,
+  name: string,
+  folderId: string,
+  mimeType = "application/pdf",
+): Promise<{ fileId: string; webViewLink: string }> {
+  const config = await getReturConfigRow();
+  if (!config?.access_token) {
+    throw new Error("Akun Google Drive Retur belum terhubung");
+  }
+  const drive = await driveAuthed(config);
+  const response = await drive.files.create({
+    requestBody: { name, parents: [folderId] },
+    media: { mimeType, body: Readable.from(buffer) },
+    fields: "id, webViewLink",
+  });
+  logger.info({ fileId: response.data.id, name }, "Google Drive Retur: file uploaded (buffer)");
+  const fileId = response.data.id;
+  if (!fileId) throw new Error("Upload file Retur ke Drive gagal");
+  return { fileId, webViewLink: response.data.webViewLink || "" };
+}
+
 // Unduh bytes file dari folder Retur (untuk stream ke frontend)
 export async function downloadReturFile(
   fileId: string

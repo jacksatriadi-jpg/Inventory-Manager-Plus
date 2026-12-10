@@ -101,6 +101,7 @@ export function RiwayatTab() {
   // BA Inspeksi: verifikator upload PDF kapan saja; pengawas unduh hanya bila TUG DIPARAF.
   const baFileRef = useRef<HTMLInputElement | null>(null);
   const [baBusy, setBaBusy] = useState(false);
+  const [baProgress, setBaProgress] = useState<string | null>(null);
   const tug10ReuploadInputRef = useRef<HTMLInputElement | null>(null);
   const [tug10Busy, setTug10Busy] = useState<number | null>(null);
   // Lihat angka/isian yang diinput di form (form_data per unit) — dialog on-demand.
@@ -621,24 +622,50 @@ export function RiwayatTab() {
     if (ids.length === 0) return;
     const pdfs = files.filter((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
     if (pdfs.length === 0) { toast({ title: "Pilih file PDF", description: "BA Inspeksi harus berformat PDF.", variant: "destructive" }); return; }
-    // Tanpa batas jumlah file (permintaan Jack 2026-12-10).
-    const payload = await Promise.all(pdfs.map((f) => new Promise<{ name: string; dataUrl: string }>((resolve, reject) => {
-      const r = new FileReader();
-      r.onload = () => resolve({ name: f.name, dataUrl: String(r.result) });
-      r.onerror = () => reject(new Error(`Gagal membaca ${f.name}`));
-      r.readAsDataURL(f);
-    })));
+    // Tanpa batas jumlah file. File ≤70MB sekali jalan; >70MB OTOMATIS chunked (resumable)
+    // agar tiap request <100MB (limit Cloudflare proxy; base64 menggembungkan +33%).
+    const BA_SMALL_MAX = 70 * 1024 * 1024;
+    const BA_CHUNK_SIZE = 40 * 1024 * 1024;
+    const readFileDataUrl = (blob: Blob): Promise<string> => new Promise((resolve, reject) => {
+      const rd = new FileReader();
+      rd.onload = () => resolve(String(rd.result));
+      rd.onerror = () => reject(new Error("Gagal membaca file"));
+      rd.readAsDataURL(blob);
+    });
+    const uploadBaChunked = async (f: File, docId: number) => {
+      const uploadId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+      const total = Math.ceil(f.size / BA_CHUNK_SIZE);
+      for (let i = 0; i < total; i++) {
+        const slice = f.slice(i * BA_CHUNK_SIZE, Math.min((i + 1) * BA_CHUNK_SIZE, f.size), "application/pdf");
+        const dataUrl = await readFileDataUrl(slice);
+        setBaProgress(`Mengunggah ${f.name} — bagian ${i + 1}/${total}`);
+        await returApi(`/${docId}/ba-inspeksi/chunk`, {
+          method: "POST",
+          body: JSON.stringify({ uploadId, index: i, total, name: f.name, size: slice.size, dataUrl }),
+        });
+      }
+      setBaProgress(`Menyelesaikan ${f.name} (rakit + kirim ke Drive)...`);
+      await returApi(`/${docId}/ba-inspeksi/finalize`, { method: "POST", body: JSON.stringify({ uploadId, name: f.name, total }) });
+    };
+    const small = pdfs.filter((f) => f.size <= BA_SMALL_MAX);
+    const large = pdfs.filter((f) => f.size > BA_SMALL_MAX);
+    const payload = await Promise.all(small.map(async (f) => ({ name: f.name, dataUrl: await readFileDataUrl(f) })));
     setBaBusy(true);
+    setBaProgress(null);
     let ok = 0;
     for (const id of ids) {
       try {
-        await returApi(`/${id}/ba-inspeksi`, { method: "POST", body: JSON.stringify({ files: payload }) });
+        if (payload.length > 0) {
+          await returApi(`/${id}/ba-inspeksi`, { method: "POST", body: JSON.stringify({ files: payload }) });
+        }
+        for (const f of large) await uploadBaChunked(f, id);
         ok++;
       } catch (err) {
         toast({ title: `Gagal upload BA ke dokumen #${id}`, description: (err as Error).message, variant: "destructive" });
       }
     }
     setBaBusy(false);
+    setBaProgress(null);
     if (ok > 0) {
       toast({ title: `BA Inspeksi terunggah ke ${ok} dokumen`, description: pdfs.length > 1 ? `${pdfs.length} file per dokumen.` : undefined });
       notifyReturChanged(); loadDocs();
@@ -682,6 +709,11 @@ export function RiwayatTab() {
   return (
     <>
     <input ref={baFileRef} type="file" accept="application/pdf,.pdf" multiple className="hidden" onChange={uploadBaInspeksi} />
+    {baProgress && (
+      <p className="text-xs text-muted-foreground flex items-center gap-2 mb-2">
+        <Loader2 className="h-3 w-3 animate-spin" /> {baProgress}
+      </p>
+    )}
     <Card>
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0">
         <CardTitle className="text-base flex items-center gap-2"><CheckCircle2 className="h-4 w-4 shrink-0" /> {gudangView ? `Dokumen selesai (${docs.length})` : `Dokumen retur saya (${docs.length})`}</CardTitle>

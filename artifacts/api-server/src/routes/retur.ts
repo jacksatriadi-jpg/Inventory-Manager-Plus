@@ -1,3 +1,6 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { Router, type IRouter, type Request, type Response } from "express";
 import { pool } from "@workspace/db";
 import { parseToken } from "../lib/auth";
@@ -9,6 +12,7 @@ import {
   getReturDriveStatus,
   forceReturTokenRefresh,
   uploadReturDataUrl,
+  uploadReturBuffer,
   downloadReturFile,
   deleteReturFile,
   ensureReturFolder,
@@ -1849,6 +1853,120 @@ router.post("/retur/:id/ba-inspeksi", async (req, res): Promise<void> => {
     [id, message, row.pengawas_id, actor.id],
   );
   logger.info({ docId: id, actor: actor.username, count: uploaded.length }, "Retur: BA Inspeksi diunggah");
+  res.json({ ok: true, id, baInspeksi: merged });
+});
+
+// ─── Chunked (resumable) upload BA Inspeksi file besar ────────────────────────────
+// File ≤70MB diunggah sekali jalan (POST /ba-inspeksi). File >70MB otomatis dipecah FE
+// menjadi chunk ≤40MB (body base64 <100MB = limit per-request Cloudflare proxy),
+// dirakit lalu dikirim ke Drive. Chunk disimpan sementara di disk root (~/.retur-ba-tmp;
+// /tmp STB adalah tmpfs = RAM) dan dihapus setelah finalize / disapu berkala.
+const BA_TMP_ROOT = path.join(os.homedir(), ".retur-ba-tmp");
+const BA_CHUNK_MAX = 60_000_000;   // maks byte per chunk
+const BA_TOTAL_MAX = 400_000_000;  // maks ukuran file total (RAM STB ±1GB)
+let baLastSweep = 0;
+
+function validUploadId(s: unknown): s is string {
+  return typeof s === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(s);
+}
+
+async function sweepBaTmp(): Promise<void> {
+  const now = Date.now();
+  if (now - baLastSweep < 10 * 60_000) return;
+  baLastSweep = now;
+  try {
+    const entries = await fs.readdir(BA_TMP_ROOT).catch(() => [] as string[]);
+    for (const e of entries) {
+      const st = await fs.stat(path.join(BA_TMP_ROOT, e)).catch(() => null);
+      if (st && now - st.mtimeMs > 12 * 3_600_000) {
+        await fs.rm(path.join(BA_TMP_ROOT, e), { recursive: true, force: true }).catch(() => {});
+      }
+    }
+  } catch { /* best-effort */ }
+}
+
+router.post("/retur/:id/ba-inspeksi/chunk", async (req, res): Promise<void> => {
+  const actor = await requireGudang(req, res);
+  if (!actor) return;
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) { res.status(400).json({ error: "ID tidak valid" }); return; }
+  const b = bodyObject(req) as Record<string, unknown>;
+  const { uploadId, index, total, dataUrl } = b;
+  if (!validUploadId(uploadId)) { res.status(400).json({ error: "uploadId tidak valid" }); return; }
+  if (!Number.isInteger(index) || !Number.isInteger(total) || (total as number) < 1 || (total as number) > 32
+    || (index as number) < 0 || (index as number) >= (total as number)) {
+    res.status(400).json({ error: "index/total tidak valid" }); return;
+  }
+  if (typeof dataUrl !== "string" || !/^data:application\/pdf;base64,/i.test(dataUrl)) {
+    res.status(400).json({ error: "Chunk harus PDF base64" }); return;
+  }
+  const buf = Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64");
+  if (buf.length === 0 || buf.length > BA_CHUNK_MAX) {
+    res.status(400).json({ error: `Ukuran chunk tidak valid (maks ${Math.round(BA_CHUNK_MAX / 1_000_000)} MB)` }); return;
+  }
+  await fs.mkdir(BA_TMP_ROOT, { recursive: true });
+  await sweepBaTmp();
+  const dir = path.join(BA_TMP_ROOT, uploadId);
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(path.join(dir, `part-${String(index).padStart(3, "0")}`), buf);
+  logger.info({ docId: id, uploadId, index, total, bytes: buf.length }, "Retur: chunk BA diterima");
+  res.json({ ok: true, index, bytes: buf.length });
+});
+
+router.post("/retur/:id/ba-inspeksi/finalize", async (req, res): Promise<void> => {
+  const actor = await requireGudang(req, res);
+  if (!actor) return;
+  const id = Number(req.params.id);
+  const b = bodyObject(req) as Record<string, unknown>;
+  const { uploadId, total } = b;
+  const name = typeof b.name === "string" && b.name.trim() ? b.name.trim().slice(0, 120) : `BA-Inspeksi-${id}.pdf`;
+  if (!Number.isInteger(id) || !validUploadId(uploadId) || !Number.isInteger(total) || (total as number) < 1) {
+    res.status(400).json({ error: "Parameter finalize tidak valid" }); return;
+  }
+  const dir = path.join(BA_TMP_ROOT, uploadId);
+  const parts: Buffer[] = [];
+  let totalBytes = 0;
+  for (let i = 0; i < (total as number); i++) {
+    const buf = await fs.readFile(path.join(dir, `part-${String(i).padStart(3, "0")}`)).catch(() => null);
+    if (!buf) {
+      res.status(409).json({ error: `Chunk ${i + 1}/${total} belum diterima — unggah ulang file-nya` }); return;
+    }
+    parts.push(buf); totalBytes += buf.length;
+  }
+  if (totalBytes > BA_TOTAL_MAX) {
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    res.status(400).json({ error: `File terlalu besar (maks ${Math.round(BA_TOTAL_MAX / 1_000_000)} MB)` }); return;
+  }
+  const doc = await pool.query("SELECT id, folder_file_id, pengawas_id, ba_inspeksi FROM retur_dokumen WHERE id = $1", [id]);
+  if (doc.rows.length === 0) {
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    res.status(404).json({ error: "Dokumen retur tidak ditemukan" }); return;
+  }
+  const row = doc.rows[0] as { id: number; folder_file_id: string | null; pengawas_id: number; ba_inspeksi: unknown };
+  const driveStatus = await getReturDriveStatus();
+  if (!driveStatus.connected) { res.status(400).json({ error: DRIVE_NOT_CONNECTED_MSG }); return; }
+  const folderId = row.folder_file_id ?? (await ensureReturFolder());
+  let uploaded: LampiranFile;
+  try {
+    const up = await uploadReturBuffer(Buffer.concat(parts), `BA-Inspeksi-${sanitizeFolderName(name)}-${Date.now()}`, folderId, "application/pdf");
+    uploaded = { name, fileId: up.fileId, webViewLink: up.webViewLink };
+  } catch (err) {
+    logger.error({ err, docId: id }, "Retur: finalize upload BA gagal");
+    res.status(502).json({ error: "Gagal mengunggah BA Inspeksi ke Google Drive" }); return;
+  }
+  await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  const prev = Array.isArray(row.ba_inspeksi) ? (row.ba_inspeksi as LampiranFile[]) : [];
+  const merged = [...prev, uploaded];
+  await pool.query("UPDATE retur_dokumen SET ba_inspeksi = $1::jsonb WHERE id = $2", [JSON.stringify(merged), id]);
+  const message = `BA Inspeksi diunggah oleh ${actor.username} untuk Retur #${id} (file besar).`;
+  await pool.query(
+    `INSERT INTO retur_notifikasi (user_id, dokumen_id, message)
+     SELECT u.id, $1, $2 FROM users u
+     WHERE (u.id = $3 OR ((u.role = 'master' OR u.menu_access @> '["retur:gudang"]'::jsonb) AND u.id <> $4))
+     GROUP BY u.id`,
+    [id, message, row.pengawas_id, actor.id],
+  );
+  logger.info({ docId: id, actor: actor.username, bytes: totalBytes }, "Retur: BA Inspeksi (chunked) diunggah");
   res.json({ ok: true, id, baInspeksi: merged });
 });
 
