@@ -1811,7 +1811,7 @@ router.post("/retur/:id/ba-inspeksi", async (req, res): Promise<void> => {
   if (!Number.isInteger(id)) { res.status(400).json({ error: "ID tidak valid" }); return; }
   const filesRaw = bodyObject(req).files;
   if (!Array.isArray(filesRaw) || filesRaw.length === 0) { res.status(400).json({ error: "Pilih minimal satu file PDF" }); return; }
-  if (filesRaw.length > 10) { res.status(400).json({ error: "Maksimal 10 file per unggahan" }); return; }
+  // Tanpa batas jumlah file per unggahan (permintaan Jack 2026-12-10).
   const inputs: { name: string; dataUrl: string }[] = [];
   for (const raw of filesRaw) {
     const lf = raw as Record<string, unknown>;

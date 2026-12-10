@@ -621,17 +621,17 @@ export function RiwayatTab() {
     if (ids.length === 0) return;
     const pdfs = files.filter((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
     if (pdfs.length === 0) { toast({ title: "Pilih file PDF", description: "BA Inspeksi harus berformat PDF.", variant: "destructive" }); return; }
-    if (pdfs.length > 10) { toast({ title: "Maksimal 10 file per unggahan", variant: "destructive" }); return; }
+    // Tanpa batas jumlah file (permintaan Jack 2026-12-10).
+    const payload = await Promise.all(pdfs.map((f) => new Promise<{ name: string; dataUrl: string }>((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve({ name: f.name, dataUrl: String(r.result) });
+      r.onerror = () => reject(new Error(`Gagal membaca ${f.name}`));
+      r.readAsDataURL(f);
+    })));
     setBaBusy(true);
     let ok = 0;
     for (const id of ids) {
       try {
-        const payload = await Promise.all(pdfs.map((f) => new Promise<{ name: string; dataUrl: string }>((resolve, reject) => {
-          const r = new FileReader();
-          r.onload = () => resolve({ name: f.name, dataUrl: String(r.result) });
-          r.onerror = () => reject(new Error(`Gagal membaca ${f.name}`));
-          r.readAsDataURL(f);
-        })));
         await returApi(`/${id}/ba-inspeksi`, { method: "POST", body: JSON.stringify({ files: payload }) });
         ok++;
       } catch (err) {
