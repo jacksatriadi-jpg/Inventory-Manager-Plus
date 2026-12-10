@@ -1818,7 +1818,7 @@ router.post("/retur/:id/ba-inspeksi", async (req, res): Promise<void> => {
     const name = typeof lf.name === "string" && lf.name.trim() ? lf.name.trim().slice(0, 120) : "BA-Inspeksi.pdf";
     const dataUrl = typeof lf.dataUrl === "string" ? lf.dataUrl : "";
     if (!/^data:application\/pdf;base64,/i.test(dataUrl)) { res.status(400).json({ error: `File "${name}" harus PDF` }); return; }
-    if (dataUrl.length > 15_000_000) { res.status(400).json({ error: `File "${name}" maksimal ±11 MB` }); return; }
+    // Tanpa batas ukuran per file (permintaan Jack 2026-12-10) — plafon praktis hanya limit body express (500mb).
     inputs.push({ name, dataUrl });
   }
   const doc = await pool.query("SELECT id, folder_file_id, pengawas_id, ba_inspeksi FROM retur_dokumen WHERE id = $1", [id]);

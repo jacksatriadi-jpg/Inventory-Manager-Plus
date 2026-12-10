@@ -446,6 +446,16 @@ setupDatabase().then(() => {
 
 app.use("/api", router);
 
+// Body unggahan melebihi limit express (500mb) → JSON jelas, bukan HTML default Express.
+// (Batas ukuran per file BA Inspeksi sudah dicabut — plafon hanya limit body di sini.)
+app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction): void => {
+  if ((err as { type?: string } | null)?.type === "entity.too.large") {
+    res.status(413).json({ error: "Ukuran unggahan melebihi batas (maks ±500 MB per permintaan)." });
+    return;
+  }
+  next(err);
+});
+
 // Serve frontend static files
 const frontendPath = path.resolve(__dirname, "../../gudang/dist/public");
 // index.html WAJIB no-cache: hashed asset boleh di-cache lama, tapi index.html yang menunjuk
